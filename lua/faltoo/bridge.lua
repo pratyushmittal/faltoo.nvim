@@ -260,7 +260,7 @@ local function ping_bridge(on_done)
   end, PING_TIMEOUT_MS)
 end
 
--- Local so use_claude() can still reach the Python bridge after replacing M.run.
+-- Local so use_cli() can still reach the Python bridge after replacing M.run.
 ---@param args string[]
 ---@return string|nil
 local function run(args)
@@ -303,14 +303,15 @@ function M.json(args, field)
   return payload[field]
 end
 
--- Route bridge calls to the Claude Code CLI instead of the FaltooBot Python bridge.
----@param permission_mode? string `claude --permission-mode` value
-function M.use_claude(permission_mode)
-  local claude = require("faltoo.claude")
-  claude.permission_mode = permission_mode or claude.permission_mode
-  -- Claude uses the Python bridge only for FaltooBot saved prompts.
-  claude.faltoobot_run = run
-  M.run, M.stream, M.prewarm, M.stop = claude.run, claude.stream, claude.prewarm, claude.stop
+-- Route bridge calls to a CLI backend instead of the FaltooBot Python bridge.
+---@param name string `faltoo.<name>` backend module: `claude` or `agy`
+---@param permission_mode? string CLI permission mode; each backend has its own default
+function M.use_cli(name, permission_mode)
+  local cli = require("faltoo." .. name)
+  cli.permission_mode = permission_mode or cli.permission_mode
+  -- CLI backends use the Python bridge only for FaltooBot saved prompts.
+  cli.faltoobot_run = run
+  M.run, M.stream, M.prewarm, M.stop = cli.run, cli.stream, cli.prewarm, cli.stop
 end
 
 -- Kill the Python bridge; pending requests fail and the next one starts a fresh server.

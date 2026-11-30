@@ -298,7 +298,8 @@ local function open_window()
 
   local function update()
     -- Keep index pointing to the current message while replacing the message list.
-    local was_latest = index == #messages
+    -- Use >= so an empty list (index=1, #messages=0) still follows newly loaded messages.
+    local was_latest = index >= #messages
     messages = messages_with_stream()
     if was_latest or index > #messages then
       index = math.max(1, #messages)

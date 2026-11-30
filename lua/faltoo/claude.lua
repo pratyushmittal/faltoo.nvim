@@ -1,6 +1,8 @@
 -- Claude Code backend: same run/stream/prewarm API as faltoo.bridge, using `claude -p`.
 local M = {}
 
+local comments_api = require("faltoo.comments")
+
 -- After /reset the next submit starts a new conversation instead of `--continue`.
 local is_fresh = false
 
@@ -64,39 +66,6 @@ local function messages()
   return vim.list_slice(items, math.max(1, #items - 99))
 end
 
--- Same prompt format as faltoobot's reviews_prompt(), grouped by file.
----@param comments FaltooComment[]
----@return string
-local function review_prompt(comments)
-  local filenames, by_file = {}, {}
-  for _, comment in ipairs(comments) do
-    if not by_file[comment.filename] then
-      by_file[comment.filename] = {}
-      table.insert(filenames, comment.filename)
-    end
-    table.insert(by_file[comment.filename], comment)
-  end
-
-  local lines = { "# Comments in code review", "" }
-  for index, filename in ipairs(filenames) do
-    vim.list_extend(lines, { "## File name `" .. filename .. "`", "" })
-    for _, comment in ipairs(by_file[filename]) do
-      if comment.line_number_start == 0 then
-        -- File comments intentionally have no line range or code.
-        vim.list_extend(lines, { "### File comment", "" })
-      else
-        local range = comment.file_line_number_start .. "-" .. comment.file_line_number_end
-        vim.list_extend(lines, { "### Line `" .. range .. "`", "", "Code:", "", "```", comment.code, "```", "" })
-      end
-      vim.list_extend(lines, { "Comment:", comment.comment, "" })
-    end
-    if index < #filenames then
-      vim.list_extend(lines, { "---", "" })
-    end
-  end
-  return vim.trim(table.concat(lines, "\n"))
-end
-
 ---@param input? table
 ---@return string
 local function tool_detail(input)
@@ -158,7 +127,7 @@ local function handle_line(line, on_event)
   end
 end
 
--- FaltooBot Python bridge `run`, set by bridge.use_claude(), for saved prompts.
+-- FaltooBot Python bridge `run`, set by bridge.use_cli(), for saved prompts.
 ---@type fun(args: string[]): string|nil
 M.faltoobot_run = nil
 
@@ -219,7 +188,7 @@ function M.stream(args, input, on_event, on_done)
   end
 
   local payload = vim.json.decode(input)
-  local prompt = args[1] == "append-review" and review_prompt(payload.comments) or payload.text
+  local prompt = args[1] == "append-review" and comments_api.review_prompt(payload.comments) or payload.text
   if vim.startswith(prompt, "/") then
     -- Expand FaltooBot saved prompts; other commands pass through for Claude to handle.
     prompt = faltoobot({ "expand-slash-command", prompt }) or prompt

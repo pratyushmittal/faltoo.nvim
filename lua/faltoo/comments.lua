@@ -120,6 +120,39 @@ function M.remove(items)
   M.refresh()
 end
 
+-- Same prompt format as faltoobot's reviews_prompt(), grouped by file; used by the CLI backends.
+---@param items FaltooComment[]
+---@return string
+function M.review_prompt(items)
+  local filenames, by_file = {}, {}
+  for _, comment in ipairs(items) do
+    if not by_file[comment.filename] then
+      by_file[comment.filename] = {}
+      table.insert(filenames, comment.filename)
+    end
+    table.insert(by_file[comment.filename], comment)
+  end
+
+  local lines = { "# Comments in code review", "" }
+  for index, filename in ipairs(filenames) do
+    vim.list_extend(lines, { "## File name `" .. filename .. "`", "" })
+    for _, comment in ipairs(by_file[filename]) do
+      if comment.line_number_start == 0 then
+        -- File comments intentionally have no line range or code.
+        vim.list_extend(lines, { "### File comment", "" })
+      else
+        local range = comment.file_line_number_start .. "-" .. comment.file_line_number_end
+        vim.list_extend(lines, { "### Line `" .. range .. "`", "", "Code:", "", "```", comment.code, "```", "" })
+      end
+      vim.list_extend(lines, { "Comment:", comment.comment, "" })
+    end
+    if index < #filenames then
+      vim.list_extend(lines, { "---", "" })
+    end
+  end
+  return vim.trim(table.concat(lines, "\n"))
+end
+
 function M.clear_signs()
   for _, buf in ipairs(vim.api.nvim_list_bufs()) do
     pcall(vim.fn.sign_unplace, sign_group, { buffer = buf })

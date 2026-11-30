@@ -9,6 +9,7 @@ A small Neovim proof-of-concept for running FaltooBot review sessions directly i
 - One agent backend:
   - `faltoobot` installed, configured, and available on `$PATH` (default). Install it however you prefer, such as `uv`, `pipx`, or `brew`.
   - Or the [Claude Code](https://docs.anthropic.com/en/docs/claude-code) CLI `claude` on `$PATH`, logged in with your Claude subscription or an API key.
+  - Or the Antigravity CLI `agy` on `$PATH`, authenticated via an interactive `agy` session.
 
 ### Claude Code backend
 
@@ -37,6 +38,22 @@ With `acceptEdits`, edits are auto-accepted but commands not allowed in your Cla
 ```
 
 `Bash(git commit:*)` allows any command starting with `git commit`. Run `/permissions` inside an interactive `claude` session to review or edit the rules.
+
+### Antigravity CLI backend
+
+```lua
+require("faltoo").setup({ backend = "agy" })
+```
+
+Each submit continues your most recent `agy` conversation for the current workspace (`--conversation <id>`), found through `sqlite3` in agy's conversation index. `/reset` starts a new one. If `faltoobot` is also installed, its saved prompts work too.
+
+#### Permissions
+
+Headless `agy` cannot prompt for approval, so Faltoo runs it with `--dangerously-skip-permissions` by default. Pick a stricter `agy --mode` (`accept-edits`, `auto`, or `plan`) with `permission_mode`; tools it would ask about are denied and show up as errors:
+
+```lua
+require("faltoo").setup({ backend = "agy", permission_mode = "accept-edits" })
+```
 
 ## Setup
 
@@ -158,8 +175,9 @@ pre-commit install
 pre-commit run --all-files
 nvim --headless -u NONE -c "set rtp^=." -S tests/e2e.lua
 nvim --headless -u NONE -c "set rtp^=." -S tests/claude_e2e.lua
+nvim --headless -u NONE -c "set rtp^=." -S tests/agy_e2e.lua
 ```
 
-The LuaLS hook falls back to Mason's `~/.local/share/nvim/mason/bin/lua-language-server` when it is not on `$PATH`. Ruff and ty run through `uvx`. Both headless E2E tests are also wired into pre-commit.
+The LuaLS hook falls back to Mason's `~/.local/share/nvim/mason/bin/lua-language-server` when it is not on `$PATH`. Ruff and ty run through `uvx`. All headless E2E tests are also wired into pre-commit.
 
 This is intentionally minimal. The plugin stores pending comments in Lua memory and uses `python/faltoo_bridge.py` to read/write FaltooBot sessions through `faltoobot.sessions`.
