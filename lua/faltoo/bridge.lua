@@ -305,10 +305,11 @@ end
 
 -- Route bridge calls to a CLI backend instead of the FaltooBot Python bridge.
 ---@param name string `faltoo.<name>` backend module: `claude` or `agy`
----@param permission_mode? string CLI permission mode; each backend has its own default
+---@param permission_mode? string CLI permission mode; nil skips all permission prompts
 function M.use_cli(name, permission_mode)
   local cli = require("faltoo." .. name)
-  cli.permission_mode = permission_mode or cli.permission_mode
+  -- Always assign so re-running setup without the option goes back to the default.
+  cli.permission_mode = permission_mode
   -- CLI backends use the Python bridge only for FaltooBot saved prompts.
   cli.faltoobot_run = run
   M.run, M.stream, M.prewarm, M.stop = cli.run, cli.stream, cli.prewarm, cli.stop

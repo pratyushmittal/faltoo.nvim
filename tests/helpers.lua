@@ -52,4 +52,19 @@ function M.press(buf, mode, lhs)
   error("Missing " .. mode .. " mapping: " .. lhs)
 end
 
+-- Type `text` into the Ask AI modal, save it, and submit.
+function M.ask_submit(text)
+  vim.cmd("Faltoo ask")
+  vim.api.nvim_buf_set_lines(0, 0, -1, false, { text })
+  M.press(vim.api.nvim_get_current_buf(), "i", "<CR>")
+  vim.cmd("Faltoo submit")
+end
+
+-- Wait until the running request finishes.
+function M.wait_for_answer()
+  vim.wait(5000, function()
+    return not require("faltoo").status():find("answering", 1, true)
+  end)
+end
+
 return M

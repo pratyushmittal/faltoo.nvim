@@ -25,6 +25,11 @@ local function message_lines(message, index, total)
   message = message or { role = "message", text = "" }
   local role = tostring(message.role or "message")
   local text = tostring(message.text or "")
+  if role ~= "user" then
+    -- Agents (e.g. agy) cite files as `[label](file://...)`; show just `label`.
+    -- User text is left exactly as typed.
+    text = text:gsub("%[([^%[%]]+)%]%(file://[^%)]+%)", "%1")
+  end
   local lines = {
     "# " .. role .. " (" .. index .. "/" .. total .. ")",
     "",

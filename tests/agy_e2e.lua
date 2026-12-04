@@ -13,10 +13,14 @@ vim.fn.mkdir(workspace, "p")
 vim.fn.mkdir(agy_config, "p")
 
 -- Fake CLI: record args and stdin JSON payload, then print the canned stream.
+-- Uses stream_new.jsonl when invoked without `--conversation` (i.e. after /reset).
 vim.fn.writefile({
   "#!/bin/sh",
   '{ echo "ARGS: $*"; cat; echo; } >> "' .. log .. '"',
-  'cat "' .. tmp .. '/stream.jsonl"',
+  'case " $* " in',
+  '  *" --conversation "*) cat "' .. tmp .. '/stream.jsonl" ;;',
+  '  *) cat "' .. tmp .. '/stream_new.jsonl" ;;',
+  "esac",
 }, bin .. "/agy")
 vim.fn.setfperm(bin .. "/agy", "rwxr-xr-x")
 vim.fn.writefile({
@@ -78,7 +82,7 @@ vim.fn.writefile({
       step_index = 3,
       state = "ACTIVE",
       step_type = "agent_response",
-      text_delta = "Fixed ",
+      text_delta = "Fixed [`sample.txt",
     },
   }),
   vim.json.encode({
@@ -88,7 +92,7 @@ vim.fn.writefile({
       step_index = 3,
       state = "DONE",
       step_type = "agent_response",
-      text_delta = "it.",
+      text_delta = "`](file:///tmp/sample.txt#L1).",
     },
   }),
   vim.json.encode({
@@ -96,22 +100,49 @@ vim.fn.writefile({
     result = {
       conversation_id = "conv-existing",
       status = "SUCCESS",
-      response = "Fixed it.",
+      response = "Fixed `sample.txt`.",
       num_turns = 2,
       duration_seconds = 1.5,
       denied_actions = { { action = "command", display_name = "Bash" } },
     },
   }),
 }, tmp .. "/stream.jsonl")
+vim.fn.writefile({
+  vim.json.encode({
+    event = "init",
+    conversation_id = "conv-new",
+    init = { cwd = workspace, model = "gemini-test", permission_mode = "always-proceed" },
+  }),
+  vim.json.encode({
+    event = "step_update",
+    step_update = {
+      conversation_id = "conv-new",
+      step_index = 1,
+      state = "DONE",
+      step_type = "agent_response",
+      text_delta = "Fresh answer.",
+    },
+  }),
+  vim.json.encode({
+    event = "result",
+    result = {
+      conversation_id = "conv-new",
+      status = "SUCCESS",
+      response = "Fresh answer.",
+      num_turns = 1,
+      duration_seconds = 0.5,
+    },
+  }),
+}, tmp .. "/stream_new.jsonl")
 vim.env.PATH = bin .. ":" .. vim.env.PATH
 vim.env.AGY_CONFIG_DIR = agy_config
 
 -- A real git repo exercises unstaged file discovery without the Python bridge.
-vim.fn.writefile({ "one", "two" }, workspace .. "/sample.txt")
+vim.fn.writefile({ "```lua", "two" }, workspace .. "/sample.txt")
 vim.system({ "git", "init", "-q", workspace }):wait()
 vim.cmd("cd " .. vim.fn.fnameescape(workspace))
 
--- Seed conversation_summaries.db and transcript.jsonl for this workspace.
+-- Seed conversation_summaries.db and transcripts for this workspace.
 local db = agy_config .. "/conversation_summaries.db"
 -- agy keeps this DB in WAL mode; with no writer open there is no -shm file.
 local create_sql = table.concat({
@@ -121,6 +152,10 @@ local create_sql = table.concat({
   "  last_modified_time DATETIME NOT NULL,",
   "  workspace_uris TEXT NOT NULL,",
   "  app_data_dir TEXT NOT NULL",
+  ");",
+  -- Newer malformed and unrelated rows must be skipped cleanly.
+  "INSERT INTO conversation_summaries VALUES (",
+  "  'conv-bad', '2026-11-30 13:00:00+00:00', 'not-json', 'antigravity-cli'",
   ");",
   "INSERT INTO conversation_summaries VALUES (",
   "  'conv-other', '2026-11-30 12:00:00+00:00', '[\"file:///other/project\"]', 'antigravity-cli'",
@@ -153,10 +188,17 @@ vim.fn.writefile({
   vim.json.encode({
     step_index = 3,
     type = "PLANNER_RESPONSE",
-    content = "earlier answer in [`sample.txt`](file:///tmp/sample.txt#L1-L2)",
+    content = "earlier answer in [`sample.txt`](file:///tmp/sample.txt#L1-L2) with <USER_REQUEST>tag</USER_REQUEST>",
     thinking = "thought",
   }),
 }, transcript_dir .. "/transcript_full.jsonl")
+
+local new_transcript_dir = agy_config .. "/brain/conv-new/.system_generated/logs"
+vim.fn.mkdir(new_transcript_dir, "p")
+vim.fn.writefile({
+  vim.json.encode({ step_index = 0, type = "USER_INPUT", content = "<USER_REQUEST>\nnew topic\n</USER_REQUEST>" }),
+  vim.json.encode({ step_index = 1, type = "PLANNER_RESPONSE", content = "fresh answer from conv-new" }),
+}, new_transcript_dir .. "/transcript_full.jsonl")
 
 local faltoo = require("faltoo")
 faltoo.setup({ backend = "agy" })
@@ -184,12 +226,6 @@ if vim.fn.fnamemodify(vim.api.nvim_buf_get_name(0), ":t") ~= "sample.txt" then
   error("Review mode did not open the untracked file")
 end
 
-local function wait_for_answer()
-  vim.wait(5000, function()
-    return not faltoo.status():find("answering", 1, true)
-  end)
-end
-
 -- Submitting a review comment should resume the workspace conversation with full permissions by default.
 local file_buf = vim.api.nvim_get_current_buf()
 vim.api.nvim_win_set_cursor(0, { 1, 0 })
@@ -197,14 +233,15 @@ helpers.press(file_buf, "n", "c")
 vim.api.nvim_buf_set_lines(0, 0, -1, false, { "rename this" })
 helpers.press(vim.api.nvim_get_current_buf(), "i", "<CR>")
 vim.cmd("Faltoo submit")
-wait_for_answer()
+helpers.wait_for_answer()
 local log_text = table.concat(vim.fn.readfile(log), "\n")
 helpers.contains(
   log_text,
   "--input-format stream-json --output-format stream-json --dangerously-skip-permissions --conversation conv-existing"
 )
 helpers.contains(log_text, "## File name `sample.txt`")
-helpers.contains(log_text, "### Line `1-1`")
+helpers.contains(log_text, "### Line `1`")
+helpers.contains(log_text, "````\\n```lua\\n````")
 helpers.contains(log_text, "Comment:\\nrename this")
 helpers.contains(
   table.concat(events, "\n"),
@@ -214,8 +251,8 @@ helpers.contains(
     "tool: ↳ Command exited with code 0.",
     "tool: edit_file sample.txt",
     "tool: Error: No match",
-    "answer: Fixed ",
-    "answer: it.",
+    "answer: Fixed [`sample.txt",
+    "answer: `](file:///tmp/sample.txt#L1).",
     "done: Assistant response saved. · 2 turns · 1.5s · 1 permission denials",
   }, "\n")
 )
@@ -223,10 +260,14 @@ if faltoo.status():find("comment", 1, true) then
   error("Submitted comments were not cleared: " .. faltoo.status())
 end
 
--- History should read transcript_full.jsonl, strip file:// links, and skip tool/system entries.
+-- History should read transcript_full.jsonl, strip file:// links, preserve <USER_REQUEST> in assistant replies,
+-- and skip tool/system entries.
 vim.cmd("Faltoo history")
 local history_text = helpers.buffer_text(vim.api.nvim_get_current_buf())
-helpers.contains(history_text, "# assistant (2/2)\n\nearlier answer in `sample.txt`")
+helpers.contains(
+  history_text,
+  "# assistant (2/2)\n\nearlier answer in `sample.txt` with <USER_REQUEST>tag</USER_REQUEST>"
+)
 if history_text:find("file://", 1, true) then
   error("History did not strip file:// link:\n" .. history_text)
 end
@@ -235,21 +276,32 @@ history_text = helpers.buffer_text(vim.api.nvim_get_current_buf())
 helpers.contains(history_text, "# user (1/2)\n\nearlier question")
 vim.cmd("close")
 
--- Reset should hide the old session, start without --conversation, and jump to latest reply when done.
+-- Split file:// links across streaming deltas should also render cleanly in the history modal.
+local history_modal = require("faltoo.modals.history")
+history_modal.start_stream("Streaming...")
+history_modal.open()
+history_modal.update_stream({ is_new = false, classes = "answer", text = "See [`sample.txt" })
+history_modal.update_stream({ is_new = false, classes = "answer", text = "`](file:///tmp/sample.txt#L1)." })
+history_text = helpers.buffer_text(vim.api.nvim_get_current_buf())
+helpers.contains(history_text, "See `sample.txt`.")
+if history_text:find("file://", 1, true) then
+  error("Streaming history did not strip split file:// link:\n" .. history_text)
+end
+history_modal.finish_stream()
+vim.cmd("close")
+
+-- Reset should hide the old session, start without --conversation, pin conv-new from init, and jump to it.
 vim.cmd("Faltoo reset")
 vim.cmd("Faltoo history")
-if require("faltoo.modals.history").is_open() then
+if history_modal.is_open() then
   error("History still showed the session from before reset")
 end
 vim.fn.delete(log)
-vim.cmd("Faltoo ask")
-vim.api.nvim_buf_set_lines(0, 0, -1, false, { "new topic" })
-helpers.press(vim.api.nvim_get_current_buf(), "i", "<CR>")
-vim.cmd("Faltoo submit")
+helpers.ask_submit("new topic")
 vim.cmd("Faltoo history")
-wait_for_answer()
+helpers.wait_for_answer()
 history_text = helpers.buffer_text(vim.api.nvim_get_current_buf())
-helpers.contains(history_text, "# assistant (2/2)\n\nearlier answer in `sample.txt`")
+helpers.contains(history_text, "# assistant (2/2)\n\nfresh answer from conv-new")
 vim.cmd("close")
 log_text = table.concat(vim.fn.readfile(log), "\n")
 helpers.contains(log_text, "new topic")
@@ -257,7 +309,8 @@ if log_text:find("--conversation", 1, true) then
   error("Submit after reset still used --conversation")
 end
 
--- With faltoobot installed, its saved prompts are listed and expanded before submit.
+-- With faltoobot installed, its saved prompts are listed and expanded before submit,
+-- and the next submit resumes conv-new pinned from init.
 vim.fn.writefile({ "#!/bin/sh" }, bin .. "/faltoobot")
 vim.fn.setfperm(bin .. "/faltoobot", "rwxr-xr-x")
 require("faltoo.agy").faltoobot_run = function(args)
@@ -268,30 +321,29 @@ require("faltoo.agy").faltoobot_run = function(args)
 end
 helpers.contains(bridge.run({ "slash-commands" }), "/greet")
 vim.fn.delete(log)
-vim.cmd("Faltoo ask")
-vim.api.nvim_buf_set_lines(0, 0, -1, false, { "/greet Bob" })
-helpers.press(vim.api.nvim_get_current_buf(), "i", "<CR>")
-vim.cmd("Faltoo submit")
-wait_for_answer()
-helpers.contains(table.concat(vim.fn.readfile(log), "\n"), "Say hello to Bob")
+helpers.ask_submit("/greet Bob")
+helpers.wait_for_answer()
+log_text = table.concat(vim.fn.readfile(log), "\n")
+helpers.contains(log_text, "--conversation conv-new")
+helpers.contains(log_text, "Say hello to Bob")
 
--- Explicit permission_mode should pass `--mode <mode>` instead of `--dangerously-skip-permissions`.
+-- Explicit permission_mode should pass `--mode <mode>`, and re-running setup without it resets to default.
 faltoo.setup({ backend = "agy", permission_mode = "accept-edits" })
 vim.fn.delete(log)
-vim.cmd("Faltoo ask")
-vim.api.nvim_buf_set_lines(0, 0, -1, false, { "mode check" })
-helpers.press(vim.api.nvim_get_current_buf(), "i", "<CR>")
-vim.cmd("Faltoo submit")
-wait_for_answer()
+helpers.ask_submit("mode check")
+helpers.wait_for_answer()
 helpers.contains(table.concat(vim.fn.readfile(log), "\n"), "--mode accept-edits")
 
+faltoo.setup({ backend = "agy" })
+vim.fn.delete(log)
+helpers.ask_submit("default mode check")
+helpers.wait_for_answer()
+helpers.contains(table.concat(vim.fn.readfile(log), "\n"), "--dangerously-skip-permissions")
+
 -- A hung agy run should stop and keep newer drafts.
-local init = vim.json.encode({ event = "init", conversation_id = "conv-existing", init = { model = "gemini-test" } })
+local init = vim.json.encode({ event = "init", conversation_id = "conv-new", init = { model = "gemini-test" } })
 vim.fn.writefile({ "#!/bin/sh", "echo '" .. init .. "'", "sleep 30" }, bin .. "/agy")
-vim.cmd("Faltoo ask")
-vim.api.nvim_buf_set_lines(0, 0, -1, false, { "hang" })
-helpers.press(vim.api.nvim_get_current_buf(), "i", "<CR>")
-vim.cmd("Faltoo submit")
+helpers.ask_submit("hang")
 if not vim.wait(5000, function()
   return faltoo.status() == "Faltoo: answering"
 end) then
@@ -302,7 +354,7 @@ vim.api.nvim_buf_set_lines(0, 0, -1, false, { "follow-up draft" })
 helpers.press(vim.api.nvim_get_current_buf(), "i", "<CR>")
 helpers.contains(faltoo.status(), "answering")
 vim.cmd("Faltoo stop")
-wait_for_answer()
+helpers.wait_for_answer()
 if faltoo.status() ~= "Faltoo: question ready" then
   error("Stop did not end the request or lost the draft: " .. faltoo.status())
 end

@@ -1,46 +1,70 @@
 -- Antigravity CLI backend: same run/stream/prewarm/stop API as faltoo.bridge, using `agy`.
-local M = {}
+local cli = require("faltoo.cli")
 
-local comments_api = require("faltoo.comments")
+-- Conversation pinned for a workspace, taking priority over the SQLite lookup (which can lag after /reset).
+-- `id = nil` means /reset: the next submit there starts a new conversation without `--conversation`.
+---@type { cwd: string|nil, id: string|nil }|nil
+local pinned = nil
 
--- After /reset the next submit starts a new conversation instead of passing `--conversation`.
-local is_fresh = false
-
----@type integer|nil
-local job = nil -- Running `agy` process, kept so :Faltoo stop can kill it.
-
--- No one can approve tool calls in headless mode, so by default agy may run anything.
-M.permission_mode = "bypassPermissions"
+-- Most useful parameter per tool, e.g. run_command `CommandLine`, read_file `Path`.
+local TOOL_KEYS = {
+  "CommandLine",
+  "Path",
+  "TargetFile",
+  "AbsolutePath",
+  "DirectoryPath",
+  "SearchPath",
+  "Query",
+  "Url",
+  "Description",
+  "Prompt",
+  "command",
+  "file_path",
+  "query",
+  "url",
+}
 
 ---@return string
 local function config_dir()
   return vim.env.AGY_CONFIG_DIR or vim.fn.expand("~/.gemini/antigravity-cli")
 end
 
--- Most recent `agy` conversation for the current directory, read from agy's conversation index.
+-- Most recent `agy` conversation for the given real workspace path from agy's conversation index.
+---@param cwd string|nil
 ---@return string|nil
-local function latest_conversation_id()
+local function latest_conversation_id(cwd)
   local db = config_dir() .. "/conversation_summaries.db"
-  if is_fresh or vim.fn.filereadable(db) ~= 1 or vim.fn.executable("sqlite3") ~= 1 then
-    -- After /reset the new conversation does not exist until the next submit creates it.
+  if not cwd or vim.fn.filereadable(db) ~= 1 then
+    return nil
+  end
+  if vim.fn.executable("sqlite3") ~= 1 then
+    vim.notify_once(
+      "sqlite3 not found in PATH; Antigravity history and conversation resume disabled",
+      vim.log.levels.WARN
+    )
     return nil
   end
 
   -- No `-readonly`: it cannot open this WAL database while agy is not running (no -shm file).
-  -- `-init /dev/null` skips ~/.sqliterc so the output stays plain JSON.
+  -- `-init /dev/null` skips ~/.sqliterc so stdout stays plain JSON; `.timeout` avoids transient WAL lock errors.
   -- The IDE (`antigravity`) shares this index, but the CLI keeps transcripts only for its own.
   local query = "SELECT conversation_id, workspace_uris FROM conversation_summaries "
     .. "WHERE app_data_dir = 'antigravity-cli' ORDER BY last_modified_time DESC;"
-  local result = vim.system({ "sqlite3", "-init", "/dev/null", "-json", db, query }, { text = true }):wait()
+  local result = vim
+    .system({ "sqlite3", "-init", "/dev/null", "-cmd", ".timeout 1000", "-json", db, query }, { text = true })
+    :wait()
   -- sqlite3 prints nothing when no rows match.
   local ok, rows = pcall(vim.json.decode, result.stdout or "")
+  if not ok or type(rows) ~= "table" then
+    return nil
+  end
 
   -- Workspaces are file URIs; compare real paths so /tmp and /private/tmp match.
-  local realpath = (vim.uv or vim.loop).fs_realpath
-  local cwd = realpath(vim.fn.getcwd())
-  for _, row in ipairs(ok and rows or {}) do
-    for _, uri in ipairs(vim.json.decode(row.workspace_uris)) do
-      if realpath(vim.uri_to_fname(uri)) == cwd then
+  for _, row in ipairs(rows) do
+    local uris_ok, uris = pcall(vim.json.decode, row.workspace_uris)
+    for _, uri in ipairs(uris_ok and type(uris) == "table" and uris or {}) do
+      local fname_ok, fname = pcall(vim.uri_to_fname, uri)
+      if fname_ok and vim.uv.fs_realpath(fname) == cwd then
         return row.conversation_id
       end
     end
@@ -49,230 +73,120 @@ local function latest_conversation_id()
 end
 
 ---@return string|nil
+local function active_conversation_id()
+  local cwd = vim.uv.fs_realpath(vim.fn.getcwd())
+  if pinned and pinned.cwd == cwd then
+    return pinned.id
+  end
+  return latest_conversation_id(cwd)
+end
+
+---@return string|nil
 local function session_path()
-  local id = latest_conversation_id()
+  local id = active_conversation_id()
   if not id then
     return nil
   end
-  local logs_dir = config_dir() .. "/brain/" .. id .. "/.system_generated/logs"
+  local logs_dir = config_dir() .. "/brain/" .. id .. "/.system_generated/logs/"
   -- Prefer transcript_full.jsonl so long responses are not cut off with `<truncated N bytes>`.
-  local full = logs_dir .. "/transcript_full.jsonl"
-  if vim.fn.filereadable(full) == 1 then
-    return full
+  for _, name in ipairs({ "transcript_full.jsonl", "transcript.jsonl" }) do
+    if vim.fn.filereadable(logs_dir .. name) == 1 then
+      return logs_dir .. name
+    end
   end
-  local compact = logs_dir .. "/transcript.jsonl"
-  return vim.fn.filereadable(compact) == 1 and compact or nil
-end
-
--- Strip `file://` markdown links (`[label](file://...)` -> `label`) that clutter Neovim's plain-text modal.
----@param text string
----@return string
-local function strip_file_links(text)
-  return (text:gsub("%[([^%[%]]+)%]%(file://[^%)]+%)", "%1"))
+  return nil
 end
 
 -- Readable user/assistant messages from the transcript; tool and system records are skipped.
 ---@return table[]
 local function messages()
-  local path = session_path()
   local roles = { USER_INPUT = "user", PLANNER_RESPONSE = "assistant" }
   local items = {}
-  for _, line in ipairs(path and vim.fn.readfile(path) or {}) do
-    local ok, entry = pcall(vim.json.decode, line, { luanil = { object = true, array = true } })
-    entry = ok and type(entry) == "table" and entry or {}
-    local content = type(entry.content) == "string" and entry.content or ""
-    -- agy wraps the typed text in <USER_REQUEST> and appends metadata like the local time.
-    local text = vim.trim(content:match("<USER_REQUEST>(.-)</USER_REQUEST>") or content)
-    if entry.type == "PLANNER_RESPONSE" then
-      text = strip_file_links(text)
-    end
-    if roles[entry.type] and text ~= "" then
-      table.insert(items, { role = roles[entry.type], text = text })
-    end
-  end
-  return vim.list_slice(items, math.max(1, #items - 99))
-end
-
----@param input? table
----@return string
-local function tool_detail(input)
-  input = input or {}
-  -- Most useful parameter per tool, e.g. run_command `CommandLine`, read_file `Path`.
-  for _, key in ipairs({
-    "CommandLine",
-    "Path",
-    "TargetFile",
-    "AbsolutePath",
-    "DirectoryPath",
-    "SearchPath",
-    "Query",
-    "Url",
-    "Description",
-    "Prompt",
-    "command",
-    "file_path",
-    "query",
-    "url",
-  }) do
-    if type(input[key]) == "string" then
-      return input[key]
+  for _, entry in ipairs(cli.read_jsonl(session_path())) do
+    local role = roles[entry.type]
+    if role and type(entry.content) == "string" then
+      local text = entry.content
+      if role == "user" then
+        -- agy wraps the typed text in <USER_REQUEST> and appends metadata like the local time.
+        text = text:match("<USER_REQUEST>(.-)</USER_REQUEST>") or text
+      end
+      text = vim.trim(text)
+      if text ~= "" then
+        table.insert(items, { role = role, text = text })
+      end
     end
   end
-  -- Other tools still show their raw parameters; history clips long lines.
-  return next(input) and vim.json.encode(input) or ""
+  return items
 end
 
--- Convert one `agy --output-format stream-json` line into Faltoo stream events.
----@param line string
----@param announced table<integer, boolean> tool steps already shown
+-- Convert one decoded `agy --output-format stream-json` line into Faltoo stream events.
+---@param msg table
 ---@param on_event fun(event: table)
-local function handle_line(line, announced, on_event)
-  local ok, msg = pcall(vim.json.decode, line, { luanil = { object = true, array = true } })
-  if not ok or type(msg) ~= "table" then
-    -- Blank chunks between lines are not part of the protocol.
-    return
-  end
-
+---@param stream_state { workspace: string, tools?: table<integer, { finished?: boolean }> }
+local function handle_line(msg, on_event, stream_state)
   local step = msg.step_update or {}
   local info = step.tool_info or {}
   if msg.event == "init" then
-    -- The conversation now exists, so later submits can resume it.
-    is_fresh = false
-    local text = "Submitted message. Waiting for " .. tostring(msg.init.model or "Antigravity") .. "..."
-    on_event({ is_new = true, classes = "status", text = text })
-  elseif step.step_type == "agent_response" and step.text_delta then
-    on_event({ is_new = false, classes = "answer", text = strip_file_links(step.text_delta) })
+    -- The conversation now exists, so later submits and history use it directly.
+    -- Without an id, unpin and fall back to the SQLite lookup.
+    local id = msg.conversation_id ~= "" and msg.conversation_id or nil
+    pinned = id and { cwd = vim.uv.fs_realpath(stream_state.workspace), id = id } or nil
+    on_event(cli.submitted_event(tostring((msg.init or {}).model or "Antigravity")))
+  elseif step.step_type == "agent_response" and type(step.text_delta) == "string" then
+    on_event({ is_new = false, classes = "answer", text = step.text_delta })
   elseif step.step_type == "tool" then
-    if not announced[step.step_index] then
+    stream_state.tools = stream_state.tools or {}
+    local seen = stream_state.tools[step.step_index]
+    if not seen then
       -- Each tool step streams ACTIVE and then DONE or ERROR; show the call once.
-      announced[step.step_index] = true
-      on_event({ is_new = true, classes = "tool", text = step.tool_name .. " " .. tool_detail(info.parameters) })
+      seen = {}
+      stream_state.tools[step.step_index] = seen
+      local name = tostring(step.tool_name or info.name or "tool")
+      on_event({ is_new = true, classes = "tool", text = name .. " " .. cli.tool_detail(info.parameters, TOOL_KEYS) })
     end
-    if info.error then
+    if not seen.finished and info.error then
       -- Failed and permission-denied tools end in ERROR with a message.
-      on_event({ is_new = true, classes = "tool", text = ("Error: " .. tostring(info.error.message)):match("[^\r\n]*") })
-    elseif info.output then
+      seen.finished = true
+      local err = tostring(info.error.message or info.error.type or "Tool failed"):match("[^\r\n]*")
+      on_event({ is_new = true, classes = "tool", text = "Error: " .. err })
+    elseif not seen.finished and type(info.output) == "string" and step.state == "DONE" then
       -- Every tool output starts with timestamps; the summary line (e.g. exit code) comes after them.
+      seen.finished = true
       local output = info.output:gsub("^Created At: [^\n]*\n", ""):gsub("^Completed At: [^\n]*\n", "")
-      on_event({ is_new = true, classes = "tool", text = "↳ " .. vim.trim(output):match("[^\r\n]*") })
+      local first_line = vim.trim(output):match("[^\r\n]*")
+      if first_line and first_line ~= "" then
+        on_event({ is_new = true, classes = "tool", text = "↳ " .. first_line })
+      end
     end
   elseif msg.event == "result" then
-    local result = msg.result
+    local result = msg.result or {}
     local summary = result.status == "SUCCESS" and "Assistant response saved."
-      or tostring(result.error or result.status)
-    local text = ("%s · %d turns · %.1fs"):format(summary, result.num_turns or 0, result.duration_seconds or 0)
-    if #(result.denied_actions or {}) > 0 then
-      -- Stricter modes deny tools without asking in headless mode.
-      text = text .. " · " .. #result.denied_actions .. " permission denials"
+      or tostring(result.error or result.status or "Request failed.")
+    local turns, seconds = result.num_turns or 0, result.duration_seconds or 0
+    on_event(cli.done_event(summary, turns, seconds, #(result.denied_actions or {})))
+  end
+end
+
+return cli.new({
+  label = "Antigravity",
+  session_path = session_path,
+  messages = messages,
+  reset = function()
+    pinned = { cwd = vim.uv.fs_realpath(vim.fn.getcwd()), id = nil }
+  end,
+  build_cmd = function(permission_mode)
+    local cmd = { "agy", "--input-format", "stream-json", "--output-format", "stream-json" }
+    -- agy has no `--mode` that skips all prompts, only this flag.
+    vim.list_extend(cmd, permission_mode and { "--mode", permission_mode } or { "--dangerously-skip-permissions" })
+    local id = active_conversation_id()
+    if id then
+      vim.list_extend(cmd, { "--conversation", id })
     end
-    on_event({ is_new = true, classes = "done", text = text })
-  end
-end
-
--- FaltooBot Python bridge `run`, set by bridge.use_cli(), for saved prompts.
----@type fun(args: string[]): string|nil
-M.faltoobot_run = nil
-
----@param args string[]
----@return string|nil
-local function faltoobot(args)
-  if not M.faltoobot_run or vim.fn.executable("faltoobot") ~= 1 then
-    -- Saved prompts are optional; the Antigravity backend works without faltoobot.
-    return nil
-  end
-  return M.faltoobot_run(args)
-end
-
----@param args string[]
----@return string|nil
-function M.run(args)
-  local command = args[1]
-  if command == "messages" then
-    return vim.json.encode({ messages = messages() })
-  end
-  if command == "messages-path" then
-    return session_path() or ""
-  end
-  if command == "reset" then
-    is_fresh = true
-    return "Started a fresh Antigravity session."
-  end
-  if command == "slash-commands" then
-    local commands = { { command = "/reset", preview = "start a fresh session" } }
-    local ok, saved = pcall(vim.json.decode, faltoobot({ "slash-commands", "--saved-only" }) or "{}")
-    vim.list_extend(commands, ok and saved.commands or {})
-    return vim.json.encode({ commands = commands })
-  end
-  vim.notify("Faltoo Antigravity backend does not support " .. tostring(command), vim.log.levels.ERROR)
-  return nil
-end
-
--- Each submit starts its own CLI process, so there is nothing to warm up.
-function M.prewarm() end
-
--- Kill the running `agy` process and its tool processes; on_exit then reports failure.
-function M.stop()
-  if job then
-    -- Nil when the last process already exited.
-    vim.fn.jobstop(job)
-  end
-end
-
----@param args string[] `append-review` or `append-message`
----@param input string JSON payload with workspace and comments or text
----@param on_event fun(event: table)
----@param on_done fun(ok: boolean)
-function M.stream(args, input, on_event, on_done)
-  if vim.fn.executable("agy") ~= 1 then
-    vim.notify("agy command not found in PATH", vim.log.levels.ERROR)
-    on_done(false)
-    return
-  end
-
-  local payload = vim.json.decode(input)
-  local prompt = args[1] == "append-review" and comments_api.review_prompt(payload.comments) or payload.text
-  if vim.startswith(prompt, "/") then
-    -- Expand FaltooBot saved prompts; other commands pass through for agy to handle.
-    prompt = faltoobot({ "expand-slash-command", prompt }) or prompt
-  end
-  local cmd = { "agy", "--input-format", "stream-json", "--output-format", "stream-json" }
-  if M.permission_mode == "bypassPermissions" then
-    -- Same default name as the Claude backend; agy has no `--mode` for it.
-    table.insert(cmd, "--dangerously-skip-permissions")
-  else
-    vim.list_extend(cmd, { "--mode", M.permission_mode })
-  end
-  local id = latest_conversation_id()
-  if id then
-    vim.list_extend(cmd, { "--conversation", id })
-  end
-
-  local announced, pending, stderr = {}, "", {}
-  job = vim.fn.jobstart(cmd, {
-    cwd = payload.workspace,
-    on_stdout = function(_, data)
-      -- Job output arrives in chunks; keep the unfinished last line for the next chunk.
-      data[1] = pending .. data[1]
-      pending = table.remove(data)
-      for _, line in ipairs(data) do
-        handle_line(line, announced, on_event)
-      end
-    end,
-    on_stderr = function(_, data)
-      vim.list_extend(stderr, data)
-    end,
-    on_exit = function(_, code)
-      job = nil
-      local message = vim.trim(table.concat(stderr, "\n"))
-      if code ~= 0 and message ~= "" then
-        vim.notify(message, vim.log.levels.ERROR)
-      end
-      on_done(code == 0)
-    end,
-  })
-  -- One stream-json user message; closing stdin ends the run after this turn.
-  vim.fn.chansend(job, vim.json.encode({ event = "user", message = { content = prompt } }) .. "\n")
-  vim.fn.chanclose(job, "stdin")
-end
-
-return M
+    return cmd
+  end,
+  format_stdin = function(prompt)
+    -- One stream-json user message; closing stdin ends the run after this turn.
+    return vim.json.encode({ event = "user", message = { content = prompt } }) .. "\n"
+  end,
+  handle_line = handle_line,
+})
