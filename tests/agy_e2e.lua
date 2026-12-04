@@ -290,8 +290,14 @@ end
 history_modal.finish_stream()
 vim.cmd("close")
 
--- Reset should hide the old session, start without --conversation, pin conv-new from init, and jump to it.
+-- Reset should hide the old session, survive activity in another workspace,
+-- start without --conversation, pin conv-new from init, and jump to it.
 vim.cmd("Faltoo reset")
+local other_workspace = tmp .. "/other"
+vim.fn.mkdir(other_workspace, "p")
+vim.cmd("cd " .. vim.fn.fnameescape(other_workspace))
+vim.cmd("Faltoo reset")
+vim.cmd("cd " .. vim.fn.fnameescape(workspace))
 vim.cmd("Faltoo history")
 if history_modal.is_open() then
   error("History still showed the session from before reset")

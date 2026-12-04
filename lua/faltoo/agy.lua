@@ -1,10 +1,10 @@
 -- Antigravity CLI backend: same run/stream/prewarm/stop API as faltoo.bridge, using `agy`.
 local cli = require("faltoo.cli")
 
--- Conversation pinned for a workspace, taking priority over the SQLite lookup (which can lag after /reset).
--- `id = nil` means /reset: the next submit there starts a new conversation without `--conversation`.
----@type { cwd: string|nil, id: string|nil }|nil
-local pinned = nil
+-- Conversation pinned per real workspace path, taking priority over SQLite (which can lag after /reset).
+-- `false` means /reset: the next submit in that workspace starts fresh without `--conversation`.
+---@type table<string, string|false>
+local pinned = {}
 
 -- Most useful parameter per tool, e.g. run_command `CommandLine`, read_file `Path`.
 local TOOL_KEYS = {
@@ -75,8 +75,11 @@ end
 ---@return string|nil
 local function active_conversation_id()
   local cwd = vim.uv.fs_realpath(vim.fn.getcwd())
-  if pinned and pinned.cwd == cwd then
-    return pinned.id
+  if not cwd then
+    return nil
+  end
+  if pinned[cwd] ~= nil then
+    return pinned[cwd] or nil
   end
   return latest_conversation_id(cwd)
 end
@@ -129,8 +132,10 @@ local function handle_line(msg, on_event, stream_state)
   if msg.event == "init" then
     -- The conversation now exists, so later submits and history use it directly.
     -- Without an id, unpin and fall back to the SQLite lookup.
-    local id = msg.conversation_id ~= "" and msg.conversation_id or nil
-    pinned = id and { cwd = vim.uv.fs_realpath(stream_state.workspace), id = id } or nil
+    local cwd = vim.uv.fs_realpath(stream_state.workspace)
+    if cwd then
+      pinned[cwd] = msg.conversation_id ~= "" and msg.conversation_id or nil
+    end
     on_event(cli.submitted_event(tostring((msg.init or {}).model or "Antigravity")))
   elseif step.step_type == "agent_response" and type(step.text_delta) == "string" then
     on_event({ is_new = false, classes = "answer", text = step.text_delta })
@@ -172,7 +177,10 @@ return cli.new({
   session_path = session_path,
   messages = messages,
   reset = function()
-    pinned = { cwd = vim.uv.fs_realpath(vim.fn.getcwd()), id = nil }
+    local cwd = vim.uv.fs_realpath(vim.fn.getcwd())
+    if cwd then
+      pinned[cwd] = false
+    end
   end,
   build_cmd = function(permission_mode)
     local cmd = { "agy", "--input-format", "stream-json", "--output-format", "stream-json" }
