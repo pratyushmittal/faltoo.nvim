@@ -89,12 +89,6 @@ if vim.fn.fnamemodify(vim.api.nvim_buf_get_name(0), ":t") ~= "sample.txt" then
   error("Review mode did not open the untracked file")
 end
 
-local function wait_for_answer()
-  vim.wait(5000, function()
-    return not faltoo.status():find("answering", 1, true)
-  end)
-end
-
 -- Submitting a review comment should continue the session with the review prompt.
 local file_buf = vim.api.nvim_get_current_buf()
 vim.api.nvim_win_set_cursor(0, { 1, 0 })
@@ -102,11 +96,11 @@ helpers.press(file_buf, "n", "c")
 vim.api.nvim_buf_set_lines(0, 0, -1, false, { "rename this" })
 helpers.press(vim.api.nvim_get_current_buf(), "i", "<CR>")
 vim.cmd("Faltoo submit")
-wait_for_answer()
+helpers.wait_for_answer()
 local log_text = table.concat(vim.fn.readfile(log), "\n")
 helpers.contains(log_text, "--permission-mode bypassPermissions --continue")
 helpers.contains(log_text, "## File name `sample.txt`")
-helpers.contains(log_text, "### Line `1-1`")
+helpers.contains(log_text, "### Line `1`")
 helpers.contains(log_text, "Comment:\nrename this")
 helpers.contains(
   table.concat(events, "\n"),
@@ -138,11 +132,8 @@ if require("faltoo.modals.history").is_open() then
   error("History still showed the session from before reset")
 end
 vim.fn.delete(log)
-vim.cmd("Faltoo ask")
-vim.api.nvim_buf_set_lines(0, 0, -1, false, { "new topic" })
-helpers.press(vim.api.nvim_get_current_buf(), "i", "<CR>")
-vim.cmd("Faltoo submit")
-wait_for_answer()
+helpers.ask_submit("new topic")
+helpers.wait_for_answer()
 log_text = table.concat(vim.fn.readfile(log), "\n")
 helpers.contains(log_text, "new topic")
 if log_text:find("--continue", 1, true) then
@@ -160,20 +151,14 @@ require("faltoo.claude").faltoobot_run = function(args)
 end
 helpers.contains(bridge.run({ "slash-commands" }), "/greet")
 vim.fn.delete(log)
-vim.cmd("Faltoo ask")
-vim.api.nvim_buf_set_lines(0, 0, -1, false, { "/greet Bob" })
-helpers.press(vim.api.nvim_get_current_buf(), "i", "<CR>")
-vim.cmd("Faltoo submit")
-wait_for_answer()
+helpers.ask_submit("/greet Bob")
+helpers.wait_for_answer()
 helpers.contains(table.concat(vim.fn.readfile(log), "\n"), "Say hello to Bob")
 
 -- A hung Claude run (e.g. waiting on a background job) should stop and keep newer drafts.
 local init = vim.json.encode({ type = "system", subtype = "init", model = "claude-test" })
 vim.fn.writefile({ "#!/bin/sh", "echo '" .. init .. "'", "sleep 30" }, bin .. "/claude")
-vim.cmd("Faltoo ask")
-vim.api.nvim_buf_set_lines(0, 0, -1, false, { "hang" })
-helpers.press(vim.api.nvim_get_current_buf(), "i", "<CR>")
-vim.cmd("Faltoo submit")
+helpers.ask_submit("hang")
 -- Claude's init marks the question as submitted, clearing it before the hang.
 if not vim.wait(5000, function()
   return faltoo.status() == "Faltoo: answering"
@@ -185,7 +170,7 @@ vim.api.nvim_buf_set_lines(0, 0, -1, false, { "follow-up draft" })
 helpers.press(vim.api.nvim_get_current_buf(), "i", "<CR>")
 helpers.contains(faltoo.status(), "answering")
 vim.cmd("Faltoo stop")
-wait_for_answer()
+helpers.wait_for_answer()
 if faltoo.status() ~= "Faltoo: question ready" then
   error("Stop did not end the request or lost the draft: " .. faltoo.status())
 end

@@ -38,6 +38,14 @@ repos:
         pass_filenames: false
         files: ^(lua|plugin|tests|\.pre-commit-config\.yaml)
 
+      - id: faltoo-agy-e2e
+        name: faltoo agy e2e
+        entry: nvim
+        args: [--headless, -u, NONE, -c, "set rtp^=.", -S, tests/agy_e2e.lua, -c, cquit]
+        language: system
+        pass_filenames: false
+        files: ^(lua|plugin|tests|\.pre-commit-config\.yaml)
+
       - id: ruff-check
         name: ruff check fix
         entry: uvx ruff check --fix

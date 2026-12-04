@@ -32,6 +32,14 @@ local function current_path()
   return vim.fs.normalize(vim.fn.fnamemodify(name, ":p"))
 end
 
+-- `3` for a single line, `3-5` for a range.
+---@param start_line integer
+---@param end_line integer
+---@return string
+local function line_range(start_line, end_line)
+  return start_line == end_line and tostring(start_line) or (start_line .. "-" .. end_line)
+end
+
 ---@param comment FaltooComment
 ---@return string[]
 local function review_details(comment)
@@ -41,8 +49,7 @@ local function review_details(comment)
     return details
   end
 
-  local line_label = start_line == end_line and tostring(start_line) or (start_line .. "-" .. end_line)
-  vim.list_extend(details, { "Line: " .. line_label, "", "Code:", "```" })
+  vim.list_extend(details, { "Line: " .. line_range(start_line, end_line), "", "Code:", "```" })
   vim.list_extend(details, vim.split(comment.code, "\n", { plain = true }))
   table.insert(details, "```")
   return details
@@ -118,6 +125,52 @@ function M.remove(items)
     return not remove[comment]
   end, comments)
   M.refresh()
+end
+
+-- Pick a backtick fence longer than any run in `code` so Markdown snippets don't break the block.
+---@param code string
+---@return string
+local function code_fence(code)
+  local max_ticks = 2
+  for ticks in code:gmatch("`+") do
+    max_ticks = math.max(max_ticks, #ticks)
+  end
+  return string.rep("`", max_ticks + 1)
+end
+
+-- faltoobot's reviews_prompt() format, grouped by file; used by the CLI backends.
+-- Differs on purpose: single lines print as `1` (not `1-1`) and fences grow to fit backticks in code.
+---@param items FaltooComment[]
+---@return string
+function M.review_prompt(items)
+  local filenames, by_file = {}, {}
+  for _, comment in ipairs(items) do
+    if not by_file[comment.filename] then
+      by_file[comment.filename] = {}
+      table.insert(filenames, comment.filename)
+    end
+    table.insert(by_file[comment.filename], comment)
+  end
+
+  local lines = { "# Comments in code review", "" }
+  for index, filename in ipairs(filenames) do
+    vim.list_extend(lines, { "## File name `" .. filename .. "`", "" })
+    for _, comment in ipairs(by_file[filename]) do
+      if comment.line_number_start == 0 then
+        -- File comments intentionally have no line range or code.
+        vim.list_extend(lines, { "### File comment", "" })
+      else
+        local range = line_range(comment.file_line_number_start, comment.file_line_number_end)
+        local fence = code_fence(comment.code)
+        vim.list_extend(lines, { "### Line `" .. range .. "`", "", "Code:", "", fence, comment.code, fence, "" })
+      end
+      vim.list_extend(lines, { "Comment:", comment.comment, "" })
+    end
+    if index < #filenames then
+      vim.list_extend(lines, { "---", "" })
+    end
+  end
+  return vim.trim(table.concat(lines, "\n"))
 end
 
 function M.clear_signs()

@@ -670,15 +670,15 @@ end
 
 ---@class FaltooSetupOpts
 ---@field mappings? table<string, FaltooMapping|string|false>|false
----@field backend? "faltoobot"|"claude" which agent receives prompts; defaults to faltoobot
----@field permission_mode? string Claude backend `--permission-mode`; defaults to bypassPermissions
+---@field backend? "faltoobot"|"claude"|"agy" which agent receives prompts; defaults to faltoobot
+---@field permission_mode? string `claude --permission-mode` or `agy --mode`; defaults to skipping all prompts
 
 ---@param opts? FaltooSetupOpts
 function M.setup(opts)
   keymaps_api.setup(opts)
-  if opts and opts.backend == "claude" then
-    -- Without this option prompts keep going to the FaltooBot Python bridge.
-    bridge_api.use_claude(opts.permission_mode)
+  if opts and opts.backend and opts.backend ~= "faltoobot" then
+    -- Any other backend is a `faltoo.<name>` CLI module; without it prompts go to the FaltooBot Python bridge.
+    bridge_api.use_cli(opts.backend, opts.permission_mode)
   end
 
   comments_api.setup(redraw_faltoo_status)

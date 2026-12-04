@@ -25,6 +25,11 @@ local function message_lines(message, index, total)
   message = message or { role = "message", text = "" }
   local role = tostring(message.role or "message")
   local text = tostring(message.text or "")
+  if role ~= "user" then
+    -- Agents (e.g. agy) cite files as `[label](file://...)`; show just `label`.
+    -- User text is left exactly as typed.
+    text = text:gsub("%[([^%[%]]+)%]%(file://[^%)]+%)", "%1")
+  end
   local lines = {
     "# " .. role .. " (" .. index .. "/" .. total .. ")",
     "",
@@ -298,7 +303,8 @@ local function open_window()
 
   local function update()
     -- Keep index pointing to the current message while replacing the message list.
-    local was_latest = index == #messages
+    -- Use >= so an empty list (index=1, #messages=0) still follows newly loaded messages.
+    local was_latest = index >= #messages
     messages = messages_with_stream()
     if was_latest or index > #messages then
       index = math.max(1, #messages)
