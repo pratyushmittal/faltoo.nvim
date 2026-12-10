@@ -119,16 +119,17 @@ if #inline_marks() ~= 0 then
 end
 
 -- Pure indentation shift should highlight only the added spaces inline, with no virtual deleted line;
--- appending code to an existing line should still show the previous line above.
-vim.fn.writefile({ "  call()", "x = a" }, tmp .. "/indent.lua")
+-- appending code to an existing line should still show the previous line above;
+-- consecutive modified lines should group their deleted versions into a single block above the hunk.
+vim.fn.writefile({ "  call()", "keep", "x = a", "sep", "first_old = 1", "second_old = 2" }, tmp .. "/indent.lua")
 git({ "add", "indent.lua" })
 git({ "commit", "-q", "-m", "indent base" })
-vim.fn.writefile({ "    call()", "x = a or b" }, tmp .. "/indent.lua")
+vim.fn.writefile({ "    call()", "keep", "x = a or b", "sep", "first_new = 1", "second_new = 2" }, tmp .. "/indent.lua")
 vim.cmd("edit indent.lua")
 local ibuf = vim.api.nvim_get_current_buf()
 helpers.press(ibuf, "n", "m")
 local indent_marks = vim.api.nvim_buf_get_extmarks(ibuf, ns_inline, 0, -1, { details = true })
-local row0_marks, row1_virt, row1_add = 0, false, false
+local row0_marks, row2_virt, row2_add, grouped_virt_len = 0, false, false, 0
 for _, mark in ipairs(indent_marks) do
   local row, col, details = mark[2], mark[3], mark[4] or {}
   if row == 0 then
@@ -136,16 +137,20 @@ for _, mark in ipairs(indent_marks) do
     if col ~= 2 or details.end_col ~= 4 or details.virt_lines then
       error("Indentation shift did not highlight only the 2 added spaces: " .. vim.inspect(mark))
     end
-  elseif row == 1 then
+  elseif row == 2 then
     if details.virt_lines then
-      row1_virt = true
+      row2_virt = true
     elseif details.hl_group == "FaltooDiffWordAdd" then
-      row1_add = true
+      row2_add = true
     end
+  elseif row == 4 and details.virt_lines then
+    grouped_virt_len = #details.virt_lines
+  elseif row == 5 and details.virt_lines then
+    error("Consecutive modified lines should group deleted lines above row 5, not interleave on row 6")
   end
 end
-if row0_marks ~= 1 or not row1_virt or not row1_add then
-  error("Expected indent-only highlight on line 1 and separate old+new diff on line 2: " .. vim.inspect(indent_marks))
+if row0_marks ~= 1 or not row2_virt or not row2_add or grouped_virt_len ~= 2 then
+  error("Expected indent-only highlight, append diff, and grouped 2-line virtual block: " .. vim.inspect(indent_marks))
 end
 helpers.press(ibuf, "n", "m")
 vim.cmd("edit tracked.lua")

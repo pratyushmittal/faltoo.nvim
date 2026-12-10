@@ -116,7 +116,7 @@ local function read_file(path)
   return content or ""
 end
 
--- Compute line-level diff hunks `{ a_start, a_count, b_start, b_count }` with histogram + linematch.
+-- Compute line-level diff hunks `{ a_start, a_count, b_start, b_count }` with histogram diff.
 ---@param old_text string
 ---@param new_text string
 ---@return integer[][]
@@ -128,7 +128,6 @@ local function diff_hunks(old_text, new_text)
   local hunks = diff_fn(old_text, new_text, {
     result_type = "indices",
     algorithm = "histogram",
-    linematch = 60,
   })
   return hunks or {}
 end

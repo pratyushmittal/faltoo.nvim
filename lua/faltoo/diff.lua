@@ -388,12 +388,13 @@ local function render_inline(buf, work_text, index_text, hunks)
   for _, hunk in ipairs(hunks) do
     local a_start, a_count, b_start, b_count = hunk[1], hunk[2], hunk[3], hunk[4]
     if a_count > 0 then
-      local extra_deleted = {}
-      local paired = math.min(a_count, b_count)
+      local virt_lines = {}
 
-      for k = 1, a_count do
-        local old_line = old_lines[a_start + k - 1] or ""
-        if k <= paired then
+      if a_count == b_count then
+        -- 1-to-1 replacement hunk: pair lines for word diffs, but group all old lines above `b_start`.
+        local has_old_block = false
+        for k = 1, a_count do
+          local old_line = old_lines[a_start + k - 1] or ""
           local new_row = b_start + k - 1
           local new_line = new_lines[new_row] or ""
           local wd = word_diff(old_line, new_line)
@@ -401,28 +402,31 @@ local function render_inline(buf, work_text, index_text, hunks)
           if new_row <= line_count then
             apply_word_add_spans(buf, new_row, wd.new_spans)
             rendered_count = rendered_count + #wd.new_spans
-
-            if wd.old_chunks then
-              vim.api.nvim_buf_set_extmark(buf, ns_inline, new_row - 1, 0, {
-                virt_lines = { wd.old_chunks },
-                virt_lines_above = true,
-              })
-              rendered_count = rendered_count + 1
-            end
           end
-        else
-          extra_deleted[#extra_deleted + 1] = { { old_line, "FaltooDiffDeleteLine" } }
+          if wd.old_chunks then
+            has_old_block = true
+          end
+          virt_lines[k] = wd.old_chunks or { { old_line, "FaltooDiffDeleteLine" } }
+        end
+        if not has_old_block then
+          virt_lines = {}
+        end
+      else
+        -- Pure deletion or unequal-size rewrite: show the whole old block intact without mismatched word diffs.
+        for k = 1, a_count do
+          virt_lines[k] = { { old_lines[a_start + k - 1] or "", "FaltooDiffDeleteLine" } }
         end
       end
 
-      -- Anchor pure/unpaired deleted lines below the preceding line (or above line 1 for top deletes).
-      if #extra_deleted > 0 then
-        rendered_count = rendered_count + #extra_deleted
-        local anchor = b_count == 0 and math.max(1, b_start) or (b_start + paired - 1)
+      if #virt_lines > 0 then
+        rendered_count = rendered_count + #virt_lines
+        -- Pure deletions sit below the preceding line (or above line 1 for top-of-file deletes);
+        -- replacement hunks sit as one grouped block right above `b_start`.
+        local anchor = b_count == 0 and math.max(1, b_start) or b_start
         local lnum = math.min(math.max(anchor - 1, 0), line_count - 1)
-        local above = b_count == 0 and b_start == 0
+        local above = b_count > 0 or b_start == 0
         vim.api.nvim_buf_set_extmark(buf, ns_inline, lnum, 0, {
-          virt_lines = extra_deleted,
+          virt_lines = virt_lines,
           virt_lines_above = above,
         })
       end
