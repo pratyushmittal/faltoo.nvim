@@ -359,7 +359,7 @@ function M.selected_reply_text()
 end
 
 function M.open()
-  -- Re-read messages.json so history stays correct if FaltooBot changes outside this UI.
+  -- Re-read the session transcript so history stays current if the agent ran outside Neovim.
   local messages = load_messages()
   if not messages then
     return nil

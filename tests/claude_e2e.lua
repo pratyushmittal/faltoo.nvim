@@ -40,7 +40,7 @@ vim.fn.writefile({
 vim.env.PATH = bin .. ":" .. vim.env.PATH
 vim.env.CLAUDE_CONFIG_DIR = tmp .. "/config"
 
--- A real git repo exercises unstaged file discovery without the Python bridge.
+-- A real git repo exercises unstaged file discovery.
 vim.fn.writefile({ "one", "two" }, workspace .. "/sample.txt")
 vim.system({ "git", "init", "-q", workspace }):wait()
 vim.cmd("cd " .. vim.fn.fnameescape(workspace))
@@ -64,13 +64,8 @@ vim.fn.writefile({
 }, project_dir .. "/s1.jsonl")
 
 local faltoo = require("faltoo")
-faltoo.setup({ backend = "claude" })
-
--- A repeated setup (e.g. re-sourced config) must keep saved prompts on the Python bridge.
-faltoo.setup({ backend = "claude" })
-if require("faltoo.claude").faltoobot_run == require("faltoo.bridge").run then
-  error("Repeated setup pointed saved prompts back at the Claude backend")
-end
+-- Claude is the default backend when `backend` is omitted.
+faltoo.setup()
 
 -- Record converted stream events; the history modal clears them when a stream ends.
 local events = {}
@@ -140,20 +135,7 @@ if log_text:find("--continue", 1, true) then
   error("Submit after reset still used --continue")
 end
 
--- With faltoobot installed, its saved prompts are listed and expanded before submit.
-vim.fn.writefile({ "#!/bin/sh" }, bin .. "/faltoobot")
-vim.fn.setfperm(bin .. "/faltoobot", "rwxr-xr-x")
-require("faltoo.claude").faltoobot_run = function(args)
-  if args[1] == "slash-commands" then
-    return vim.json.encode({ commands = { { command = "/greet", preview = "Say hello to $1" } } })
-  end
-  return "Say hello to " .. args[2]:match("^/greet (.*)")
-end
-helpers.contains(bridge.run({ "slash-commands" }), "/greet")
-vim.fn.delete(log)
-helpers.ask_submit("/greet Bob")
-helpers.wait_for_answer()
-helpers.contains(table.concat(vim.fn.readfile(log), "\n"), "Say hello to Bob")
+helpers.contains(bridge.run({ "slash-commands" }), "/reset")
 
 -- A hung Claude run (e.g. waiting on a background job) should stop and keep newer drafts.
 local init = vim.json.encode({ type = "system", subtype = "init", model = "claude-test" })

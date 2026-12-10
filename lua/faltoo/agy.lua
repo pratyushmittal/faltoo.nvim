@@ -1,4 +1,4 @@
--- Antigravity CLI backend: same run/stream/prewarm/stop API as faltoo.bridge, using `agy`.
+-- Antigravity CLI backend: same run/stream/stop API as faltoo.bridge, using `agy`.
 local cli = require("faltoo.cli")
 
 -- Conversation pinned per real workspace path, taking priority over SQLite (which can lag after /reset).
@@ -33,31 +33,13 @@ end
 ---@param cwd string|nil
 ---@return string|nil
 local function latest_conversation_id(cwd)
-  local db = config_dir() .. "/conversation_summaries.db"
-  if not cwd or vim.fn.filereadable(db) ~= 1 then
+  if not cwd then
     return nil
   end
-  if vim.fn.executable("sqlite3") ~= 1 then
-    vim.notify_once(
-      "sqlite3 not found in PATH; Antigravity history and conversation resume disabled",
-      vim.log.levels.WARN
-    )
-    return nil
-  end
-
-  -- No `-readonly`: it cannot open this WAL database while agy is not running (no -shm file).
-  -- `-init /dev/null` skips ~/.sqliterc so stdout stays plain JSON; `.timeout` avoids transient WAL lock errors.
   -- The IDE (`antigravity`) shares this index, but the CLI keeps transcripts only for its own.
   local query = "SELECT conversation_id, workspace_uris FROM conversation_summaries "
     .. "WHERE app_data_dir = 'antigravity-cli' ORDER BY last_modified_time DESC;"
-  local result = vim
-    .system({ "sqlite3", "-init", "/dev/null", "-cmd", ".timeout 1000", "-json", db, query }, { text = true })
-    :wait()
-  -- sqlite3 prints nothing when no rows match.
-  local ok, rows = pcall(vim.json.decode, result.stdout or "")
-  if not ok or type(rows) ~= "table" then
-    return nil
-  end
+  local rows = cli.sqlite_json(config_dir() .. "/conversation_summaries.db", query, "Antigravity")
 
   -- Workspaces are file URIs; compare real paths so /tmp and /private/tmp match.
   for _, row in ipairs(rows) do

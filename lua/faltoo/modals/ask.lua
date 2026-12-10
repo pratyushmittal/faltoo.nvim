@@ -40,7 +40,7 @@ function M.open(opts)
   utils.map_slash_commands(buf, win, opts.slash_commands, function(command)
     local handler = opts.commands[command]
     if not handler then
-      -- Saved and other commands are inserted as text for FaltooBot to expand.
+      -- Saved prompts and other slash commands are inserted as text.
       return false
     end
 

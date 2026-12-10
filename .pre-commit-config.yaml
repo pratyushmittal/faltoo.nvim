@@ -28,7 +28,7 @@ repos:
         args: [--headless, -u, NONE, -c, "set rtp^=.", -S, tests/e2e.lua, -c, cquit]
         language: system
         pass_filenames: false
-        files: ^(lua|plugin|python|tests|README\.md|\.pre-commit-config\.yaml)
+        files: ^(lua|plugin|tests|README\.md|\.pre-commit-config\.yaml)
 
       - id: faltoo-claude-e2e
         name: faltoo claude e2e
@@ -46,21 +46,10 @@ repos:
         pass_filenames: false
         files: ^(lua|plugin|tests|\.pre-commit-config\.yaml)
 
-      - id: ruff-check
-        name: ruff check fix
-        entry: uvx ruff check --fix
+      - id: faltoo-codex-e2e
+        name: faltoo codex e2e
+        entry: nvim
+        args: [--headless, -u, NONE, -c, "set rtp^=.", -S, tests/codex_e2e.lua, -c, cquit]
         language: system
-        files: ^python/faltoo_bridge\.py$
-
-      - id: ruff-format
-        name: ruff format
-        entry: uvx ruff format
-        language: system
-        files: ^python/faltoo_bridge\.py$
-
-      - id: ty-check
-        name: ty check
-        # An active conda env or virtualenv would make ty search there instead of uvx's env.
-        entry: env -u CONDA_PREFIX -u VIRTUAL_ENV uvx --with faltoobot ty check --no-progress
-        language: system
-        files: ^python/faltoo_bridge\.py$
+        pass_filenames: false
+        files: ^(lua|plugin|tests|\.pre-commit-config\.yaml)

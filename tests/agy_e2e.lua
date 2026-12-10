@@ -137,7 +137,7 @@ vim.fn.writefile({
 vim.env.PATH = bin .. ":" .. vim.env.PATH
 vim.env.AGY_CONFIG_DIR = agy_config
 
--- A real git repo exercises unstaged file discovery without the Python bridge.
+-- A real git repo exercises unstaged file discovery.
 vim.fn.writefile({ "```lua", "two" }, workspace .. "/sample.txt")
 vim.system({ "git", "init", "-q", workspace }):wait()
 vim.cmd("cd " .. vim.fn.fnameescape(workspace))
@@ -202,12 +202,6 @@ vim.fn.writefile({
 
 local faltoo = require("faltoo")
 faltoo.setup({ backend = "agy" })
-
--- A repeated setup (e.g. re-sourced config) must keep saved prompts on the Python bridge.
-faltoo.setup({ backend = "agy" })
-if require("faltoo.agy").faltoobot_run == require("faltoo.bridge").run then
-  error("Repeated setup pointed saved prompts back at the Antigravity backend")
-end
 
 -- Record converted stream events; the history modal clears them when a stream ends.
 local events = {}
@@ -315,23 +309,14 @@ if log_text:find("--conversation", 1, true) then
   error("Submit after reset still used --conversation")
 end
 
--- With faltoobot installed, its saved prompts are listed and expanded before submit,
--- and the next submit resumes conv-new pinned from init.
-vim.fn.writefile({ "#!/bin/sh" }, bin .. "/faltoobot")
-vim.fn.setfperm(bin .. "/faltoobot", "rwxr-xr-x")
-require("faltoo.agy").faltoobot_run = function(args)
-  if args[1] == "slash-commands" then
-    return vim.json.encode({ commands = { { command = "/greet", preview = "Say hello to $1" } } })
-  end
-  return "Say hello to " .. args[2]:match("^/greet (.*)")
-end
-helpers.contains(bridge.run({ "slash-commands" }), "/greet")
+-- Built-in slash commands list /reset, and the next submit resumes conv-new pinned from init.
+helpers.contains(bridge.run({ "slash-commands" }), "/reset")
 vim.fn.delete(log)
-helpers.ask_submit("/greet Bob")
+helpers.ask_submit("follow up")
 helpers.wait_for_answer()
 log_text = table.concat(vim.fn.readfile(log), "\n")
 helpers.contains(log_text, "--conversation conv-new")
-helpers.contains(log_text, "Say hello to Bob")
+helpers.contains(log_text, "follow up")
 
 -- Explicit permission_mode should pass `--mode <mode>`, and re-running setup without it resets to default.
 faltoo.setup({ backend = "agy", permission_mode = "accept-edits" })

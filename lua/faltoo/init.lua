@@ -122,6 +122,7 @@ local comments_api = require("faltoo.comments")
 local git_api = require("faltoo.git")
 local modals = require("faltoo.modals")
 local history_modal = require("faltoo.modals.history")
+local prompts_api = require("faltoo.prompts")
 local quit_guard = require("faltoo.quit")
 
 -- Redraw statusline so require("faltoo").status() changes appear immediately.
@@ -304,10 +305,13 @@ local function set_pending_question(text)
   redraw_faltoo_status()
 end
 
+local builtin_commands = { ["/reset"] = true }
+
 local function submit_chat_message(text)
+  local prompt = prompts_api.expand(text, builtin_commands)
   stream_submission({
     args = { "append-message" },
-    payload = { workspace = workspace(), text = text },
+    payload = { workspace = workspace(), text = prompt },
     start_status = "Submitting chat message...",
     on_submit = function()
       if state.pending_question == text then
@@ -345,21 +349,6 @@ local function submit_pending_request()
   submit_comments()
 end
 
-local function run_hooks()
-  vim.ui.select({ "all", "unstaged" }, { prompt = "Run hooks for git changes" }, function(scope)
-    if not scope then
-      -- Closing the scope picker should leave the session unchanged.
-      return
-    end
-
-    stream_submission({
-      args = { "run-hooks" },
-      payload = { workspace = workspace(), scope = scope },
-      start_status = "Running Faltoo hooks...",
-    })
-  end)
-end
-
 local function reset_session()
   if state.submitting then
     -- A running answer would be saved into the old session after reset.
@@ -377,7 +366,6 @@ end
 -- Stuck requests, e.g. Claude waiting on a background job, otherwise block follow-ups.
 local function stop_request()
   if not state.submitting then
-    -- Nothing to stop; avoid killing a warm FaltooBot bridge for no reason.
     vim.notify("No Faltoo request is running")
     return
   end
@@ -387,8 +375,16 @@ local function stop_request()
 end
 
 local function slash_commands()
-  -- Bridge errors are already reported; keep completion empty then.
-  return bridge_api.json({ "slash-commands" }, "commands") or {}
+  -- Bridge errors are already reported; still offer configured prompt files.
+  local commands = bridge_api.json({ "slash-commands" }, "commands") or {}
+  local excluded = vim.deepcopy(builtin_commands)
+  for _, item in ipairs(commands) do
+    if type(item.command) == "string" then
+      excluded[item.command] = true
+    end
+  end
+  vim.list_extend(commands, prompts_api.list(excluded))
+  return commands
 end
 
 local function ask_question()
@@ -405,7 +401,7 @@ local function ask_question()
     repo_files = git_api.repo_files,
     slash_commands = slash_commands,
     on_save = save_question,
-    commands = { ["/run-hooks"] = run_hooks, ["/reset"] = reset_session },
+    commands = { ["/reset"] = reset_session },
   })
 end
 
@@ -569,9 +565,8 @@ function M.on()
     end,
   })
 
-  -- Start the bridge and open review files after mode setup is complete.
+  -- Open review files after mode setup is complete.
   refresh_terminal_title()
-  bridge_api.prewarm(workspace())
   vim.notify("Faltoo review mode on")
   open_unstaged_after_startup()
 end
@@ -639,13 +634,13 @@ function M.tree()
   local path = vim.trim(output)
   if path == "" then
     -- A blank path would make `open` target the current directory.
-    vim.notify("Faltoo messages.json path was empty", vim.log.levels.ERROR)
+    vim.notify("Faltoo session transcript path was empty", vim.log.levels.ERROR)
     return
   end
 
   local result = vim.system({ "open", path }, { text = true }):wait()
   if result.code ~= 0 then
-    vim.notify((result.stderr or "Failed to open messages.json"):gsub("%s+$", ""), vim.log.levels.ERROR)
+    vim.notify((result.stderr or "Failed to open session transcript"):gsub("%s+$", ""), vim.log.levels.ERROR)
     return
   end
   vim.notify("Opened " .. path)
@@ -670,15 +665,18 @@ end
 
 ---@class FaltooSetupOpts
 ---@field mappings? table<string, FaltooMapping|string|false>|false
----@field backend? "faltoobot"|"claude"|"agy" which agent receives prompts; defaults to faltoobot
----@field permission_mode? string `claude --permission-mode` or `agy --mode`; defaults to skipping all prompts
+---@field backend? "claude"|"agy"|"codex"|string which agent receives prompts; defaults to claude
+---@field permission_mode? string `claude --permission-mode`, `agy --mode`, or `codex --sandbox`; defaults to skipping all prompts
+---@field prompts_dir? string[]|string directories of `<name>.md` slash-command prompt templates
 
 ---@param opts? FaltooSetupOpts
 function M.setup(opts)
   keymaps_api.setup(opts)
-  if opts and opts.backend and opts.backend ~= "faltoobot" then
-    -- Any other backend is a `faltoo.<name>` CLI module; without it prompts go to the FaltooBot Python bridge.
-    bridge_api.use_cli(opts.backend, opts.permission_mode)
+  if opts and (opts.backend or opts.permission_mode) then
+    bridge_api.use(opts.backend, opts.permission_mode)
+  end
+  if opts and opts.prompts_dir ~= nil then
+    prompts_api.setup(opts.prompts_dir)
   end
 
   comments_api.setup(redraw_faltoo_status)

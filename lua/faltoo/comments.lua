@@ -138,8 +138,8 @@ local function code_fence(code)
   return string.rep("`", max_ticks + 1)
 end
 
--- faltoobot's reviews_prompt() format, grouped by file; used by the CLI backends.
--- Differs on purpose: single lines print as `1` (not `1-1`) and fences grow to fit backticks in code.
+-- Format pending review comments as Markdown grouped by file.
+-- Single lines print as `1` (not `1-1`) and code fences grow to fit backticks in code.
 ---@param items FaltooComment[]
 ---@return string
 function M.review_prompt(items)

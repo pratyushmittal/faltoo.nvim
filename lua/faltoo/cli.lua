@@ -1,20 +1,18 @@
--- Shared factory for CLI-based agent backends (`faltoo.claude`, `faltoo.agy`).
+-- Shared factory for CLI-based agent backends (`faltoo.claude`, `faltoo.agy`, `faltoo.codex`).
 --
 -- ## What this module does
--- Faltoo talks to backends through the `faltoo.bridge` interface (`run`, `stream`,
--- `prewarm`, `stop`). While the default `faltoobot` backend uses a long-lived Python
--- server, CLI backends spawn a one-shot headless process per submit.
+-- Faltoo talks to backends through the `faltoo.bridge` interface (`run`, `stream`, `stop`).
+-- CLI backends spawn a one-shot headless process per submit.
 --
 -- `cli.new(spec)` builds that bridge-compatible module so each CLI backend only has to
 -- describe its own command, session/history lookup, and stream-JSON parser. Everything
 -- shared lives here:
 --   - `run()` commands: `messages` (capped at 100), `messages-path`, `reset`, and `slash-commands`
---   - Optional FaltooBot saved-prompt discovery and `/command` expansion via `faltoobot_run`
 --   - Formatting review comments (`comments.review_prompt`) vs Ask AI messages
 --   - Spawning (`jobstart`), stdin delivery, stopping (`:Faltoo stop`), stderr reporting,
 --     and chunk-safe newline buffering + JSON decoding of stdout lines
---   - Helpers for backends: `cli.decode`, `cli.read_jsonl`, `cli.tool_detail`,
---     `cli.submitted_event`, `cli.done_event`
+--   - Helpers for backends: `cli.decode`, `cli.read_jsonl`, `cli.sqlite_json`,
+--     `cli.tool_detail`, `cli.submitted_event`, `cli.done_event`
 --
 -- ## Adding a new CLI backend
 -- 1. Create `lua/faltoo/<name>.lua` returning `require("faltoo.cli").new({ ... })`:
@@ -39,7 +37,7 @@
 --      - `cli.done_event(summary, turns, seconds, denials)`: final completion status and notification
 --
 -- 3. Use it with `require("faltoo").setup({ backend = "<name>" })`; setup loads `faltoo.<name>`
---    through `bridge.use_cli(name, opts.permission_mode)`.
+--    through `bridge.use(name, opts.permission_mode)`.
 local M = {}
 
 local comments_api = require("faltoo.comments")
@@ -57,9 +55,7 @@ local comments_api = require("faltoo.comments")
 ---@field spec FaltooCliSpec
 ---@field permission_mode? string backend CLI mode; nil (default) skips prompts, since no one can approve headless
 ---@field job? integer running CLI process, kept so :Faltoo stop can kill it
----@field faltoobot_run? fun(args: string[]): string|nil Python bridge `run`, set by bridge.use_cli(), for saved prompts
 ---@field run fun(args: string[]): string|nil
----@field prewarm fun()
 ---@field stop fun()
 ---@field stream fun(args: string[], input: string, on_event: fun(event: table), on_done: fun(ok: boolean))
 
@@ -79,6 +75,33 @@ end
 function M.read_jsonl(path)
   -- `Iter:map` drops nil results, so undecodable lines leave no holes.
   return vim.iter(path and vim.fn.readfile(path) or {}):map(M.decode):totable()
+end
+
+-- Query a SQLite DB as JSON rows; opens WAL DBs without `-readonly` and warns once if `sqlite3` is missing.
+---@param db string|nil
+---@param query string
+---@param label string
+---@return table[]
+function M.sqlite_json(db, query, label)
+  if not db or vim.fn.filereadable(db) ~= 1 then
+    return {}
+  end
+  if vim.fn.executable("sqlite3") ~= 1 then
+    vim.notify_once(
+      "sqlite3 not found in PATH; " .. label .. " history and conversation resume disabled",
+      vim.log.levels.WARN
+    )
+    return {}
+  end
+
+  -- No `-readonly`: it cannot open a WAL database when no writer holds a -shm file.
+  -- `-init /dev/null` skips ~/.sqliterc so stdout stays plain JSON; `.timeout` avoids transient WAL lock errors.
+  local result = vim
+    .system({ "sqlite3", "-init", "/dev/null", "-cmd", ".timeout 1000", "-json", db, query }, { text = true })
+    :wait()
+  -- sqlite3 prints nothing when no rows match.
+  local ok, rows = pcall(vim.json.decode, result.stdout or "")
+  return ok and type(rows) == "table" and rows or {}
 end
 
 -- Most useful string argument of a tool call, by priority of `keys`.
@@ -118,17 +141,6 @@ end
 
 -- ## Bridge implementation
 
----@param backend FaltooCliBackend
----@param args string[]
----@return string|nil
-local function faltoobot(backend, args)
-  if not backend.faltoobot_run or vim.fn.executable("faltoobot") ~= 1 then
-    -- Saved prompts are optional; CLI backends work without faltoobot.
-    return nil
-  end
-  return backend.faltoobot_run(args)
-end
-
 -- Synchronous bridge commands: history, session path, reset, and slash-command listing.
 ---@param backend FaltooCliBackend
 ---@param args string[]
@@ -149,8 +161,6 @@ local function run(backend, args)
   end
   if command == "slash-commands" then
     local commands = { { command = "/reset", preview = "start a fresh session" } }
-    local ok, saved = pcall(vim.json.decode, faltoobot(backend, { "slash-commands", "--saved-only" }) or "{}")
-    vim.list_extend(commands, ok and type(saved) == "table" and saved.commands or {})
     return vim.json.encode({ commands = commands })
   end
   vim.notify("Faltoo " .. spec.label .. " backend does not support " .. tostring(command), vim.log.levels.ERROR)
@@ -164,20 +174,6 @@ local function stop(backend)
     -- Nil when the last process already exited.
     vim.fn.jobstop(backend.job)
   end
-end
-
--- Prompt text for the CLI: review comments or the Ask AI message, with saved prompts expanded.
----@param backend FaltooCliBackend
----@param args string[]
----@param payload table
----@return string
-local function build_prompt(backend, args, payload)
-  local prompt = args[1] == "append-review" and comments_api.review_prompt(payload.comments) or payload.text
-  if vim.startswith(prompt, "/") then
-    -- Expand FaltooBot saved prompts; other commands pass through for the CLI to handle.
-    return faltoobot(backend, { "expand-slash-command", prompt }) or prompt
-  end
-  return prompt
 end
 
 -- Decode one stdout line and hand it to the backend parser.
@@ -203,7 +199,7 @@ local function stream(backend, args, input, on_event, on_done)
   local spec = backend.spec
   local cmd = spec.build_cmd(backend.permission_mode)
   local payload = vim.json.decode(input)
-  local prompt = build_prompt(backend, args, payload)
+  local prompt = args[1] == "append-review" and comments_api.review_prompt(payload.comments) or payload.text
   -- Per-run state for the parser, e.g. agy's seen tool steps.
   local stream_state = { workspace = payload.workspace }
   local pending, stderr = "", {}
@@ -255,8 +251,6 @@ function M.new(spec)
   local backend
   backend = {
     spec = spec,
-    -- Each submit starts its own CLI process, so there is nothing to warm up.
-    prewarm = function() end,
     run = function(args)
       return run(backend, args)
     end,

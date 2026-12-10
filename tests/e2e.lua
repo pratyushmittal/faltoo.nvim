@@ -1,5 +1,5 @@
 ---@diagnostic disable: duplicate-set-field -- the test stubs pickers and git lookups
--- Headless UI flow test; the bridge is faked so it runs without FaltooBot.
+-- Headless UI flow test; the backend is faked so it runs without an external CLI.
 local repo = vim.fn.getcwd()
 vim.opt.runtimepath:prepend(repo)
 
@@ -27,9 +27,6 @@ vim.cmd("edit sample.txt")
 faltoo.on()
 if not helpers.has_global_map("n", "<leader>f") or not helpers.has_global_map("n", "<leader>a") then
   error("Faltoo global history/ask mappings were missing")
-end
-if fake_bridge.prewarm_count == 0 then
-  error("Review mode did not start bridge prewarm")
 end
 
 -- Review mode should lock normal review files.
@@ -256,27 +253,6 @@ fake_bridge.active_stream.on_event({ is_new = true, classes = "done", text = "As
 fake_bridge.active_stream.on_done(true)
 helpers.contains(helpers.buffer_text(history_buf), "assistant answer")
 
--- Selecting /run-hooks should ask for a diff scope and start that hook stream.
-local original_select = vim.ui.select
-vim.ui.select = function(items, opts, on_choice)
-  if opts.prompt == "Faltoo slash command" then
-    on_choice(items[1])
-    return
-  end
-  if opts.prompt == "Run hooks for git changes" then
-    on_choice("unstaged")
-    return
-  end
-  error("Unexpected picker: " .. tostring(opts.prompt))
-end
-helpers.press(history_buf, "n", "r")
-ask_buf = vim.api.nvim_get_current_buf()
-helpers.press(ask_buf, "i", "/")
-vim.ui.select = original_select
-if fake_bridge.hook_scope ~= "unstaged" then
-  error("Run hooks did not use the selected diff scope")
-end
-
 -- Opening unstaged files from history should leave the modal window first.
 fake_bridge.unstaged_files = { tmp .. "/sample.txt" }
 helpers.press(history_buf, "n", "R")
@@ -293,12 +269,24 @@ vim.cmd("Faltoo history")
 history_buf = vim.api.nvim_get_current_buf()
 fake_bridge.unstaged_files = {}
 helpers.press(history_buf, "n", "R")
-helpers.contains(helpers.buffer_text(vim.api.nvim_get_current_buf()), "assistant answer")
+history_buf = vim.api.nvim_get_current_buf()
+helpers.contains(helpers.buffer_text(history_buf), "assistant answer")
 
--- Reset should start a fresh session and refresh open history.
-vim.cmd("Faltoo reset")
+-- Selecting /reset from the slash-command picker should start a fresh session and refresh open history.
+local original_select = vim.ui.select
+vim.ui.select = function(items, opts, on_choice)
+  if opts.prompt == "Faltoo slash command" then
+    on_choice(items[1])
+    return
+  end
+  error("Unexpected picker: " .. tostring(opts.prompt))
+end
+helpers.press(history_buf, "n", "r")
+ask_buf = vim.api.nvim_get_current_buf()
+helpers.press(ask_buf, "i", "/")
+vim.ui.select = original_select
 if #fake_bridge.messages ~= 0 then
-  error("Reset did not start a fresh session")
+  error("Slash /reset did not start a fresh session")
 end
 
 -- A file picked after `@` should land where `@` was typed, after the space.
@@ -327,6 +315,63 @@ if helpers.buffer_text(ask_buf) ~= "see `sample.txt`" then
 end
 vim.api.nvim_buf_set_lines(ask_buf, 0, -1, false, {})
 helpers.press(ask_buf, "n", "q")
+
+-- Configured `prompts_dir` paths should surface in `/` completion (earlier dir wins, /reset not shadowed)
+-- and expand `$1`, `$ARGUMENTS`, or append trailing text on submit.
+local local_prompts = tmp .. "/.prompts"
+local global_prompts = tmp .. "/global_prompts"
+vim.fn.mkdir(local_prompts, "p")
+vim.fn.mkdir(global_prompts, "p")
+vim.fn.writefile({ "Local hello $1 ($2)" }, local_prompts .. "/greet.md")
+vim.fn.writefile({ "Global hello $1" }, global_prompts .. "/greet.md")
+vim.fn.writefile({ "Should not shadow reset" }, global_prompts .. "/reset.md")
+vim.fn.writefile({ "Summarize all changes." }, global_prompts .. "/summary.md")
+vim.fn.writefile({ "Review: $ARGUMENTS" }, global_prompts .. "/review.md")
+faltoo.setup({ prompts_dir = { ".prompts", global_prompts, tmp .. "/missing_dir" } })
+
+local seen_commands = {}
+vim.ui.select = function(items, _, on_choice)
+  for _, item in ipairs(items) do
+    seen_commands[item.command] = item.preview
+  end
+  for _, item in ipairs(items) do
+    if item.command == "/greet" then
+      on_choice(item)
+      return
+    end
+  end
+  error("Saved /greet prompt missing from slash picker")
+end
+vim.cmd("Faltoo ask")
+ask_buf = vim.api.nvim_get_current_buf()
+helpers.press(ask_buf, "i", "/")
+vim.ui.select = original_select
+if seen_commands["/greet"] ~= "Local hello $1 ($2)" then
+  error("Earlier prompts_dir did not take precedence: " .. tostring(seen_commands["/greet"]))
+end
+if seen_commands["/reset"] ~= "start a fresh session" then
+  error("Saved reset.md shadowed built-in /reset: " .. tostring(seen_commands["/reset"]))
+end
+helpers.contains(helpers.buffer_text(ask_buf), "/greet")
+vim.api.nvim_buf_set_lines(ask_buf, 0, -1, false, { "/greet Alice 100%" })
+helpers.press(ask_buf, "i", "<CR>")
+vim.cmd("Faltoo submit")
+fake_bridge.active_stream.on_done(true)
+if fake_bridge.messages[#fake_bridge.messages].text ~= "Local hello Alice (100%)" then
+  error("Positional prompt expansion failed: " .. tostring(fake_bridge.messages[#fake_bridge.messages].text))
+end
+
+helpers.ask_submit("/summary focus on cli.lua")
+fake_bridge.active_stream.on_done(true)
+if fake_bridge.messages[#fake_bridge.messages].text ~= "Summarize all changes.\n\nfocus on cli.lua" then
+  error("Trailing args were not appended: " .. tostring(fake_bridge.messages[#fake_bridge.messages].text))
+end
+
+helpers.ask_submit("/review fix $1 in awk")
+fake_bridge.active_stream.on_done(true)
+if fake_bridge.messages[#fake_bridge.messages].text ~= "Review: fix $1 in awk" then
+  error("$ARGUMENTS expansion failed: " .. tostring(fake_bridge.messages[#fake_bridge.messages].text))
+end
 
 faltoo.off()
 vim.fn.delete(tmp, "rf")

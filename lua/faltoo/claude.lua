@@ -1,4 +1,4 @@
--- Claude Code backend: same run/stream/prewarm/stop API as faltoo.bridge, using `claude -p`.
+-- Claude Code backend: same run/stream/stop API as faltoo.bridge, using `claude -p`.
 local cli = require("faltoo.cli")
 
 -- After /reset the next submit starts a new conversation instead of `--continue`.
