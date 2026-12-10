@@ -53,3 +53,11 @@ repos:
         language: system
         pass_filenames: false
         files: ^(lua|plugin|tests|\.pre-commit-config\.yaml)
+
+      - id: faltoo-git-e2e
+        name: faltoo git e2e
+        entry: nvim
+        args: [--headless, -u, NONE, -c, "set rtp^=.", -S, tests/git_e2e.lua, -c, cquit]
+        language: system
+        pass_filenames: false
+        files: ^(lua|plugin|tests|\.pre-commit-config\.yaml)

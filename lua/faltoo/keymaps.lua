@@ -9,6 +9,13 @@ local default_mappings = {
   open_unstaged = { modes = "n", lhs = "R" },
   next_comment = { modes = "n", lhs = "]c" },
   prev_comment = { modes = "n", lhs = "[c" },
+  stage = { modes = { "n", "x" }, lhs = "s" },
+  stage_file = { modes = "n", lhs = "S" },
+  next_hunk = { modes = "n", lhs = "]e" },
+  prev_hunk = { modes = "n", lhs = "[e" },
+  next_all_hunk = { modes = "n", lhs = "]E" },
+  prev_all_hunk = { modes = "n", lhs = "[E" },
+  inline_diff = { modes = "n", lhs = "m" },
 }
 
 local descs = {
@@ -20,6 +27,13 @@ local descs = {
   open_unstaged = "Faltoo open unstaged files",
   next_comment = "Faltoo next comment",
   prev_comment = "Faltoo previous comment",
+  stage = "Faltoo toggle stage line/selection",
+  stage_file = "Faltoo toggle stage file",
+  next_hunk = "Faltoo next unstaged edit",
+  prev_hunk = "Faltoo previous unstaged edit",
+  next_all_hunk = "Faltoo next edit (staged + unstaged)",
+  prev_all_hunk = "Faltoo previous edit (staged + unstaged)",
+  inline_diff = "Faltoo toggle inline diff",
 }
 
 -- These also work outside review buffers, e.g. from an empty start screen.

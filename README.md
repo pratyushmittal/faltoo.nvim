@@ -131,11 +131,15 @@ Review commands:
 - `:Faltoo stop` stops a running answer, e.g. when the agent waits on a background job. Comments and questions you added after submitting stay.
 - `:Faltoo open-unstaged` opens current unstaged git files as buffers and closes saved normal buffers outside that set.
 - `:Faltoo next-comment` / `:Faltoo prev-comment` jump between pending comments in the current buffer.
+- `:Faltoo stage` / `:Faltoo stage-file` toggle git staging for the current line / visual selection or the whole file (no `gitsigns` dependency required).
+- `:Faltoo next-hunk` / `:Faltoo prev-hunk` jump between unstaged git edits; `:Faltoo next-all-hunk` / `:Faltoo prev-all-hunk` include staged edits too.
+- `:Faltoo inline-diff` toggles inline virtual deleted lines (with word-level highlights on modified lines).
 
 Default review-mode keybindings:
 
 ```lua
 require("faltoo").setup({
+  git_highlights = true, -- set false if you prefer gitsigns/mini.diff highlights
   mappings = {
     comment = "c", -- line review comment
     file_comment = "C", -- file-level review comment
@@ -145,6 +149,13 @@ require("faltoo").setup({
     open_unstaged = "R", -- open unstaged git files
     next_comment = "]c", -- jump to next pending comment
     prev_comment = "[c", -- jump to previous pending comment
+    stage = "s", -- toggle stage current line or visual selection
+    stage_file = "S", -- toggle stage whole file
+    next_hunk = "]e", -- jump to next unstaged git edit
+    prev_hunk = "[e", -- jump to previous unstaged git edit
+    next_all_hunk = "]E", -- jump to next git edit (staged + unstaged)
+    prev_all_hunk = "[E", -- jump to previous git edit (staged + unstaged)
+    inline_diff = "m", -- toggle inline word diff + deleted lines
     -- ask = false, -- disable one mapping
   },
 })
@@ -206,6 +217,7 @@ nvim --headless -u NONE -c "set rtp^=." -S tests/e2e.lua
 nvim --headless -u NONE -c "set rtp^=." -S tests/claude_e2e.lua
 nvim --headless -u NONE -c "set rtp^=." -S tests/agy_e2e.lua
 nvim --headless -u NONE -c "set rtp^=." -S tests/codex_e2e.lua
+nvim --headless -u NONE -c "set rtp^=." -S tests/git_e2e.lua
 ```
 
 The LuaLS hook falls back to Mason's `~/.local/share/nvim/mason/bin/lua-language-server` when it is not on `$PATH`. All headless E2E tests are also wired into pre-commit.

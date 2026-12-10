@@ -95,6 +95,7 @@ local function save_buffer_options(buf)
   }
 end
 
+local diff_api = require("faltoo.diff")
 local keymaps_api = require("faltoo.keymaps")
 
 local function restore_buffer(buf)
@@ -108,6 +109,7 @@ local function restore_buffer(buf)
   end
 
   state.saved[buf] = nil
+  diff_api.clear(buf)
   keymaps_api.unmap_buffer(buf)
 end
 
@@ -211,6 +213,7 @@ local function reload_buffer(buf)
   end)
   -- Review mode owns the buffer after reload, so lock it again immediately.
   make_readonly(buf)
+  diff_api.refresh(buf)
   return reloaded
 end
 
@@ -484,6 +487,41 @@ local function add_comment(is_file_comment)
   comments_api.add(is_file_comment, vim.fn.mode():match("^[vV\22]") ~= nil)
 end
 
+local function stage_selection()
+  if not state.enabled then
+    return
+  end
+
+  local buf = vim.api.nvim_get_current_buf()
+  local name = vim.api.nvim_buf_get_name(buf)
+  local start_line, end_line = vim.fn.line("."), vim.fn.line(".")
+
+  -- In charwise/linewise/blockwise visual mode, capture the full selection range and exit visual mode.
+  if vim.fn.mode():match("^[vV\22]") then
+    local anchor = vim.fn.line("v")
+    start_line, end_line = math.min(anchor, start_line), math.max(anchor, start_line)
+    vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes("<Esc>", true, false, true), "nx", false)
+  end
+
+  local ok, message = git_api.toggle_stage_lines(name, start_line, end_line)
+  if ok then
+    diff_api.refresh(buf)
+  end
+  vim.notify(message, ok and vim.log.levels.INFO or vim.log.levels.WARN)
+end
+
+local function stage_file()
+  if not state.enabled then
+    return
+  end
+  local buf = vim.api.nvim_get_current_buf()
+  local ok, message = git_api.toggle_stage_file(vim.api.nvim_buf_get_name(buf))
+  if ok then
+    diff_api.refresh(buf)
+  end
+  vim.notify(message, ok and vim.log.levels.INFO or vim.log.levels.WARN)
+end
+
 -- Review actions shared by keymaps (underscore names) and :Faltoo (dash names).
 local actions = {
   ask = ask_question,
@@ -504,12 +542,30 @@ local actions = {
   prev_comment = function()
     comments_api.jump(-1)
   end,
+  stage = stage_selection,
+  stage_file = stage_file,
+  next_hunk = function()
+    diff_api.nav_hunk(vim.api.nvim_get_current_buf(), 1, "unstaged")
+  end,
+  prev_hunk = function()
+    diff_api.nav_hunk(vim.api.nvim_get_current_buf(), -1, "unstaged")
+  end,
+  next_all_hunk = function()
+    diff_api.nav_hunk(vim.api.nvim_get_current_buf(), 1, "all")
+  end,
+  prev_all_hunk = function()
+    diff_api.nav_hunk(vim.api.nvim_get_current_buf(), -1, "all")
+  end,
+  inline_diff = function()
+    diff_api.toggle_inline(vim.api.nvim_get_current_buf())
+  end,
 }
 
 local function lock_buffer(buf)
   make_readonly(buf)
   keymaps_api.map_buffer(buf, actions)
   comments_api.refresh()
+  diff_api.refresh(buf)
 end
 
 local function open_unstaged_after_startup()
@@ -612,6 +668,7 @@ function M.off()
   state.enabled = false
   pcall(vim.api.nvim_del_augroup_by_name, review_augroup)
   comments_api.clear_signs()
+  diff_api.clear_all()
   keymaps_api.unmap_global()
   keymaps_api.unmap_all()
   for buf, _ in pairs(vim.deepcopy(state.saved)) do
@@ -668,10 +725,12 @@ end
 ---@field backend? "claude"|"agy"|"codex"|string which agent receives prompts; defaults to claude
 ---@field permission_mode? string `claude --permission-mode`, `agy --mode`, or `codex --sandbox`; defaults to skipping all prompts
 ---@field prompts_dir? string[]|string directories of `<name>.md` slash-command prompt templates
+---@field git_highlights? boolean highlight unstaged git diff lines and gutter signs in review mode; defaults to true
 
 ---@param opts? FaltooSetupOpts
 function M.setup(opts)
   keymaps_api.setup(opts)
+  diff_api.setup(opts)
   if opts and (opts.backend or opts.permission_mode) then
     bridge_api.use(opts.backend, opts.permission_mode)
   end
