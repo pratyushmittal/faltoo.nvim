@@ -61,10 +61,21 @@ local function inline_marks()
   return vim.api.nvim_buf_get_extmarks(buf, ns_inline, 0, -1, { details = true })
 end
 
--- Unstaged signs and line highlights should appear automatically in review mode.
+-- Unstaged signs and line highlights should appear automatically in review mode,
+-- without `sign_text` extmarks spanning an extra `end_row` below the hunk.
 local marks = sign_marks()
-if #marks < 4 then
-  error("Expected unstaged diff extmarks on modified/deleted/added lines, got " .. #marks)
+local sign_count = 0
+for _, mark in ipairs(marks) do
+  local details = mark[4] or {}
+  if details.sign_text then
+    sign_count = sign_count + 1
+    if details.end_row and details.end_row ~= mark[2] then
+      error("sign_text extmark spanned extra row: " .. vim.inspect(mark))
+    end
+  end
+end
+if sign_count ~= 4 then
+  error("Expected exactly 4 unstaged diff signs (1 mod + 1 del + 2 add), got " .. sign_count)
 end
 
 -- `]e` and `[e` should navigate across unstaged hunks (lines 2, 3 [delete anchor], 5) and echo `Hunk X of Y`.

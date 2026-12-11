@@ -330,22 +330,28 @@ local function render_signs(buf, hunks, is_untracked)
         sign_hl_group = "FaltooDiffSignDelete",
         priority = 5, -- Below comment `*` signs (default priority 10) so comments stay visible.
       })
-    else
+    elseif b_start <= line_count then
       local is_add = a_count == 0 or is_untracked
       local sign_hl = is_add and "FaltooDiffSignAdd" or "FaltooDiffSignChange"
       local line_hl = is_add and "FaltooDiffAddLine" or "FaltooDiffChangeLine"
       local sign = is_add and "+" or "~"
       local last = math.min(b_start + b_count - 1, line_count)
+
+      -- Paint the hunk's line tint separately from `sign_text` (a multi-row extmark with
+      -- `end_row` + `sign_text` repeats the sign onto `end_row`, adding an extra sign below).
+      -- Using `hl_group` + `hl_eol` instead of `line_hl_group` lets `FaltooDiffWordAdd` render on top.
+      vim.api.nvim_buf_set_extmark(buf, ns_signs, b_start - 1, 0, {
+        end_row = last,
+        end_col = 0,
+        hl_group = line_hl,
+        hl_eol = true,
+        priority = 5,
+      })
+
       for row = b_start, last do
-        -- Use `hl_group` + `hl_eol` instead of `line_hl_group` so higher-priority word diffs
-        -- (`FaltooDiffWordAdd`) can paint their own background on top of the line tint.
         vim.api.nvim_buf_set_extmark(buf, ns_signs, row - 1, 0, {
           sign_text = sign,
           sign_hl_group = sign_hl,
-          end_row = row,
-          end_col = 0,
-          hl_group = line_hl,
-          hl_eol = true,
           priority = 5,
         })
       end
