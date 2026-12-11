@@ -561,31 +561,32 @@ local function nav_hunk(buf, dir, target)
     return
   end
 
-  -- Pick the next/previous hunk line, wrapping around the ends of the buffer.
+  -- Pick the next/previous hunk index, wrapping around the ends of the buffer.
   table.sort(starts)
   local cur = vim.api.nvim_win_get_cursor(0)[1]
-  local dest = nil
+  local dest_idx = nil
   if dir > 0 then
-    for _, line in ipairs(starts) do
+    for i, line in ipairs(starts) do
       if line > cur then
-        dest = line
+        dest_idx = i
         break
       end
     end
-    dest = dest or starts[1]
+    dest_idx = dest_idx or 1
   else
     for i = #starts, 1, -1 do
       if starts[i] < cur then
-        dest = starts[i]
+        dest_idx = i
         break
       end
     end
-    dest = dest or starts[#starts]
+    dest_idx = dest_idx or #starts
   end
 
-  vim.api.nvim_win_set_cursor(0, { dest, 0 })
+  vim.api.nvim_win_set_cursor(0, { starts[dest_idx], 0 })
   -- Open any closed folds around the target hunk line.
   pcall(vim.cmd, "normal! zv")
+  vim.api.nvim_echo({ { ("Hunk %d of %d"):format(dest_idx, #starts) } }, false, {})
 end
 
 return {

@@ -67,24 +67,51 @@ if #marks < 4 then
   error("Expected unstaged diff extmarks on modified/deleted/added lines, got " .. #marks)
 end
 
--- `]e` and `[e` should navigate across unstaged hunks (lines 2, 3 [delete anchor], 5).
+-- `]e` and `[e` should navigate across unstaged hunks (lines 2, 3 [delete anchor], 5) and echo `Hunk X of Y`.
+local echoed = {}
+local orig_echo = vim.api.nvim_echo
+vim.api.nvim_echo = function(chunks, history, opts)
+  echoed[#echoed + 1] = chunks[1] and chunks[1][1] or ""
+  return orig_echo(chunks, history, opts)
+end
 vim.api.nvim_win_set_cursor(0, { 1, 0 })
 helpers.press(buf, "n", "]e")
-if vim.fn.line(".") ~= 2 then
-  error("]e did not jump to modified line 2, landed on " .. vim.fn.line("."))
+if vim.fn.line(".") ~= 2 or echoed[#echoed] ~= "Hunk 1 of 3" then
+  error(
+    "]e did not jump to modified line 2 / echo Hunk 1 of 3, got line="
+      .. vim.fn.line(".")
+      .. " msg="
+      .. tostring(echoed[#echoed])
+  )
 end
 helpers.press(buf, "n", "]e")
-if vim.fn.line(".") ~= 3 then
-  error("]e did not jump to delete-anchor line 3, landed on " .. vim.fn.line("."))
+if vim.fn.line(".") ~= 3 or echoed[#echoed] ~= "Hunk 2 of 3" then
+  error(
+    "]e did not jump to delete-anchor line 3 / echo Hunk 2 of 3, got line="
+      .. vim.fn.line(".")
+      .. " msg="
+      .. tostring(echoed[#echoed])
+  )
 end
 helpers.press(buf, "n", "]e")
-if vim.fn.line(".") ~= 5 then
-  error("]e did not jump to added hunk at line 5, landed on " .. vim.fn.line("."))
+if vim.fn.line(".") ~= 5 or echoed[#echoed] ~= "Hunk 3 of 3" then
+  error(
+    "]e did not jump to added hunk at line 5 / echo Hunk 3 of 3, got line="
+      .. vim.fn.line(".")
+      .. " msg="
+      .. tostring(echoed[#echoed])
+  )
 end
 helpers.press(buf, "n", "[e")
-if vim.fn.line(".") ~= 3 then
-  error("[e did not jump back to line 3, landed on " .. vim.fn.line("."))
+if vim.fn.line(".") ~= 3 or echoed[#echoed] ~= "Hunk 2 of 3" then
+  error(
+    "[e did not jump back to line 3 / echo Hunk 2 of 3, got line="
+      .. vim.fn.line(".")
+      .. " msg="
+      .. tostring(echoed[#echoed])
+  )
 end
+vim.api.nvim_echo = orig_echo
 
 -- `m` should render modified lines as separate virtual deleted lines with word highlights
 -- (`FaltooDiffWordDelete` / `FaltooDiffWordAdd`) and pure deletions as `FaltooDiffDeleteLine`.
