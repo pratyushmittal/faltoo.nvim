@@ -392,7 +392,6 @@ return {
   repo_files = repo_files,
   file_info = file_info,
   show = show,
-  read_file = read_file,
   diff_hunks = diff_hunks,
   toggle_stage_file = toggle_stage_file,
   toggle_stage_lines = toggle_stage_lines,

@@ -191,6 +191,22 @@ if row0_marks ~= 1 or not row2_virt or not row2_add or grouped_virt_len ~= 2 the
   error("Expected indent-only highlight, append diff, and grouped 2-line virtual block: " .. vim.inspect(indent_marks))
 end
 helpers.press(ibuf, "n", "m")
+
+-- If the file grows on disk before the buffer reloads, `m` must diff against the buffer
+-- (never crashing with out-of-range col), and `R` should reload the updated file from disk.
+vim.fn.writefile(
+  { "    call()", "keep", "x = a or b + much_longer_disk_edit_here", "sep", "first_new = 1", "second_new = 2" },
+  tmp .. "/indent.lua"
+)
+helpers.press(ibuf, "n", "m")
+helpers.press(ibuf, "n", "m")
+helpers.press(ibuf, "n", "R")
+if vim.api.nvim_buf_get_lines(ibuf, 2, 3, false)[1] ~= "x = a or b + much_longer_disk_edit_here" then
+  error("R did not reload modified-on-disk buffer")
+end
+helpers.press(ibuf, "n", "m")
+helpers.press(ibuf, "n", "m")
+
 vim.cmd("edit tracked.lua")
 
 -- `s` on modified line 2 should stage ONLY line 2, leaving the deletion and added lines unstaged.

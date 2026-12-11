@@ -475,6 +475,10 @@ local function refresh_unstaged_git_buffers()
 
   vim.cmd("edit " .. vim.fn.fnameescape(target))
   close_saved_buffers_not_in(file_map)
+  if state.enabled then
+    -- Reload already-open review buffers so on-disk agent edits appear immediately.
+    reload_review_buffers()
+  end
   vim.notify("Opened " .. count .. " unstaged file(s)")
 end
 
