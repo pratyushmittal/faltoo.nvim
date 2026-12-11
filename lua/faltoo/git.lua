@@ -103,6 +103,12 @@ local function show(info, rev)
   return result.stdout or ""
 end
 
+---@param info FaltooGitFile
+---@return boolean
+local function is_ignored(info)
+  return git_exec({ "-C", info.root, "check-ignore", "-q", "--", info.relpath }).code == 0
+end
+
 -- Read raw file bytes from disk so trailing newlines match `git show` exactly.
 ---@param path string
 ---@return string|nil
@@ -336,6 +342,9 @@ local function toggle_stage_lines(path, start_line, end_line)
 
   -- 1. Try staging any unstaged hunks overlapping `[start_line, end_line]`.
   local index_text = show(info, "")
+  if index_text == nil and is_ignored(info) then
+    return false, "File is gitignored"
+  end
   local base_index = index_text or ""
   local unstaged_hunks = diff_hunks(base_index, work_text)
   local index_lines, index_nl = split_lines(base_index)
@@ -392,6 +401,7 @@ return {
   repo_files = repo_files,
   file_info = file_info,
   show = show,
+  is_ignored = is_ignored,
   diff_hunks = diff_hunks,
   toggle_stage_file = toggle_stage_file,
   toggle_stage_lines = toggle_stage_lines,

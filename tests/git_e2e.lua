@@ -277,6 +277,20 @@ if clean_ok or not clean_msg:find("No changes", 1, true) then
   error("Clean file stage toggle expected no-changes failure, got: " .. tostring(clean_ok) .. " " .. clean_msg)
 end
 
+-- Gitignored files (e.g. `.venv/` opened via `gd`) must not show `+` signs or allow line staging.
+vim.fn.writefile({ ".venv/" }, tmp .. "/.gitignore")
+vim.fn.mkdir(tmp .. "/.venv", "p")
+vim.fn.writefile({ "lib_line_1", "lib_line_2" }, tmp .. "/.venv/lib.py")
+vim.cmd("edit .venv/lib.py")
+local gbuf = vim.api.nvim_get_current_buf()
+if #vim.api.nvim_buf_get_extmarks(gbuf, ns_signs, 0, -1, {}) ~= 0 then
+  error("Gitignored file unexpectedly received unstaged diff signs")
+end
+local ign_ok, ign_msg = require("faltoo.git").toggle_stage_lines(tmp .. "/.venv/lib.py", 1, 1)
+if ign_ok or not ign_msg:find("gitignored", 1, true) then
+  error("Gitignored line staging should be rejected, got: " .. tostring(ign_ok) .. " " .. ign_msg)
+end
+
 -- Untracked file: `s` on line 1 stages just line 1, second `s` unstages back to untracked; `S` toggles whole file.
 vim.cmd("edit untracked.txt")
 local ubuf = vim.api.nvim_get_current_buf()

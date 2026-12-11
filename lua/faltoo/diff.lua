@@ -325,6 +325,10 @@ local function unstaged_diff(buf)
     return nil, nil, {}
   end
   local index_text = git_api.show(info, "")
+  if index_text == nil and git_api.is_ignored(info) then
+    -- Ignored files (e.g. `.venv/`, `node_modules/`) are not new untracked changes.
+    return info, nil, {}
+  end
   local hunks = git_api.diff_hunks(index_text or "", buffer_text(buf))
   return info, index_text, hunks
 end
