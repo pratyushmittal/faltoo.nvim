@@ -293,9 +293,12 @@ vim.cmd("cd " .. vim.fn.fnameescape(other_workspace))
 vim.cmd("Faltoo reset")
 vim.cmd("cd " .. vim.fn.fnameescape(workspace))
 vim.cmd("Faltoo history")
-if history_modal.is_open() then
-  error("History still showed the session from before reset")
+local reset_text = helpers.buffer_text(vim.api.nvim_get_current_buf())
+helpers.contains(reset_text, "_No messages yet._")
+if reset_text:find("earlier question", 1, true) then
+  error("History still showed the session from before reset:\n" .. reset_text)
 end
+vim.cmd("close")
 vim.fn.delete(log)
 helpers.ask_submit("new topic")
 vim.cmd("Faltoo history")

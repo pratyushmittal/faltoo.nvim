@@ -34,17 +34,33 @@ function M.has_global_map(mode, lhs)
   return false
 end
 
-function M.press(buf, mode, lhs)
-  for _, item in ipairs(vim.api.nvim_buf_get_keymap(buf, mode)) do
-    if item.lhs == lhs then
-      if item.callback then
-        item.callback()
-        return
-      end
+-- Run one keymap entry returned by `nvim_buf_get_keymap` / `nvim_get_keymap`.
+-- Prefers Lua `callback`; falls back to feeding `rhs` keystrokes.
+---@param item { callback?: fun(), rhs?: string }
+---@return boolean invoked
+local function invoke_map(item)
+  if item.callback then
+    item.callback()
+    return true
+  end
+  if item.rhs and item.rhs ~= "" then
+    local keys = vim.api.nvim_replace_termcodes(item.rhs, true, false, true)
+    vim.api.nvim_feedkeys(keys, "xt", false)
+    return true
+  end
+  return false
+end
 
-      if item.rhs and item.rhs ~= "" then
-        local keys = vim.api.nvim_replace_termcodes(item.rhs, true, false, true)
-        vim.api.nvim_feedkeys(keys, "xt", false)
+-- Trigger a mapped key sequence in `mode`, checking `buf`-local maps before global maps.
+-- Matches both raw `lhs` and `<leader>`-expanded forms; raises if no mapping is found.
+---@param buf integer
+---@param mode string
+---@param lhs string
+function M.press(buf, mode, lhs)
+  local normalized = normalized_lhs(lhs)
+  for _, list in ipairs({ vim.api.nvim_buf_get_keymap(buf, mode), vim.api.nvim_get_keymap(mode) }) do
+    for _, item in ipairs(list) do
+      if (item.lhs == lhs or item.lhs == normalized) and invoke_map(item) then
         return
       end
     end

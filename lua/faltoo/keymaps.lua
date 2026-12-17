@@ -36,8 +36,8 @@ local descs = {
   inline_diff = "Faltoo toggle inline diff",
 }
 
--- These also work outside review buffers, e.g. from an empty start screen.
-local global_names = { "history", "ask" }
+-- These also work outside review buffers, e.g. from Oil, dashboards, or an empty start screen.
+local global_names = { "history", "ask", "submit" }
 
 ---@class FaltooMapping
 ---@field lhs string

@@ -123,9 +123,12 @@ vim.cmd("close")
 -- Reset should hide the old session and start the next submit without --continue.
 vim.cmd("Faltoo reset")
 vim.cmd("Faltoo history")
-if require("faltoo.modals.history").is_open() then
-  error("History still showed the session from before reset")
+local reset_text = helpers.buffer_text(vim.api.nvim_get_current_buf())
+helpers.contains(reset_text, "_No messages yet._")
+if reset_text:find("2 findings", 1, true) then
+  error("History still showed the session from before reset:\n" .. reset_text)
 end
+vim.cmd("close")
 vim.fn.delete(log)
 helpers.ask_submit("new topic")
 helpers.wait_for_answer()

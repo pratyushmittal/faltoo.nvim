@@ -373,6 +373,33 @@ if fake_bridge.messages[#fake_bridge.messages].text ~= "Review: fix $1 in awk" t
   error("$ARGUMENTS expansion failed: " .. tostring(fake_bridge.messages[#fake_bridge.messages].text))
 end
 
+-- Non-review buffers (e.g. Oil, dashboards, empty start screens) should still allow
+-- opening empty history (`<leader>f`), asking (`<leader>a`), and submitting (`<S-CR>`).
+fake_bridge.messages = {}
+local explorer_buf = vim.api.nvim_create_buf(false, true)
+vim.bo[explorer_buf].buftype = "acwrite"
+vim.api.nvim_set_current_buf(explorer_buf)
+helpers.press(explorer_buf, "n", "<leader>f")
+local empty_hist_buf = vim.api.nvim_get_current_buf()
+helpers.contains(helpers.buffer_text(empty_hist_buf), "_No messages yet._")
+helpers.press(empty_hist_buf, "n", "q")
+
+helpers.press(explorer_buf, "n", "<leader>a")
+local explorer_ask_buf = vim.api.nvim_get_current_buf()
+vim.api.nvim_buf_set_lines(explorer_ask_buf, 0, -1, false, { "asked from explorer" })
+helpers.press(explorer_ask_buf, "i", "<CR>")
+helpers.press(explorer_buf, "n", "<S-CR>")
+fake_bridge.active_stream.on_done(true)
+if fake_bridge.messages[#fake_bridge.messages].text ~= "asked from explorer" then
+  error("Global <S-CR> from non-review buffer did not submit question")
+end
+if vim.api.nvim_win_get_config(0).relative ~= "" then
+  vim.cmd("close")
+end
+
 faltoo.off()
+if vim.fn.maparg("<S-CR>", "n") ~= "" then
+  error("Faltoo off did not unmap global <S-CR>")
+end
 vim.fn.delete(tmp, "rf")
 vim.cmd("qa!")

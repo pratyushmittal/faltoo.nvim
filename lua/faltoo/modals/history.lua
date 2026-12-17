@@ -272,8 +272,15 @@ local function open_window()
       -- The modal may have been closed while a keybinding was still queued.
       return
     end
-    local total = math.max(1, #messages)
-    local lines = message_lines(messages[index], index, total)
+    local lines = #messages == 0
+        and {
+          "# Faltoo",
+          "",
+          "_No messages yet._",
+          "",
+          "Press `r` to ask, `<S-CR>` to submit, or `R` to open unstaged files.",
+        }
+      or message_lines(messages[index], index, #messages)
     vim.bo[buf].modifiable = true
     vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
     vim.bo[buf].modifiable = false
@@ -362,11 +369,6 @@ function M.open()
   -- Re-read the session transcript so history stays current if the agent ran outside Neovim.
   local messages = load_messages()
   if not messages then
-    return nil
-  end
-  if #messages == 0 and not state.answering then
-    -- There is no message to render yet, so a modal would be empty.
-    vim.notify("No Faltoo message history yet")
     return nil
   end
 
