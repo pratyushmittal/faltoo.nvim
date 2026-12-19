@@ -188,6 +188,7 @@ Message-history modal keybindings:
 
 - `p` or `[` jumps to the previous message.
 - `n` or `]` jumps to the next message.
+- `m{a-z}` sets or toggles a mark on the current message; `'{a-z}` / `` `{a-z} `` jumps to that mark; `''` / `` `` `` jumps back to the previous message; `M` opens a picker of marked messages.
 - `r` opens Ask Faltoo for a follow-up. In visual mode it quotes the selection, appending to any saved question.
 - `<Esc>` or `q` closes the modal.
 

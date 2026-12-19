@@ -1,4 +1,5 @@
 local bridge_api = require("faltoo.bridge")
+local marks_api = require("faltoo.modals.marks")
 local utils = require("faltoo.modals.utils")
 
 local M = {}
@@ -20,8 +21,9 @@ end
 ---@param message table|nil
 ---@param index integer
 ---@param total integer
+---@param labels? string[]
 ---@return string[]
-local function message_lines(message, index, total)
+local function message_lines(message, index, total, labels)
   message = message or { role = "message", text = "" }
   local role = tostring(message.role or "message")
   local text = tostring(message.text or "")
@@ -30,8 +32,9 @@ local function message_lines(message, index, total)
     -- User text is left exactly as typed.
     text = text:gsub("%[([^%[%]]+)%]%(file://[^%)]+%)", "%1")
   end
+  local suffix = labels and #labels > 0 and (" [" .. table.concat(labels, ", ") .. "]") or ""
   local lines = {
-    "# " .. role .. " (" .. index .. "/" .. total .. ")",
+    "# " .. role .. " (" .. index .. "/" .. total .. ")" .. suffix,
     "",
   }
   if text == "" then
@@ -175,6 +178,10 @@ function M.close()
   end
 end
 
+function M.clear_marks()
+  marks_api.clear()
+end
+
 function M.refresh()
   if not M.is_open() then
     return
@@ -246,7 +253,7 @@ local function open_window()
     style = "minimal",
     border = "rounded",
     title = " Faltoo message history ",
-    footer = " p/[ previous · n/] next · r reply · R open unstaged · q/<Esc> close ",
+    footer = " p/[ prev · n/] next · m/' mark · M marks · r reply · R unstaged · q close ",
     width = width,
     height = height,
     row = math.floor((vim.o.lines - height) / 2),
@@ -266,6 +273,7 @@ local function open_window()
   })
 
   local index = math.max(1, #messages)
+  local prev_index = nil
   ---@param is_cursor_reset? boolean
   local function render(is_cursor_reset)
     if not vim.api.nvim_buf_is_valid(buf) then
@@ -280,7 +288,7 @@ local function open_window()
           "",
           "Press `r` to ask, `<S-CR>` to submit, or `R` to open unstaged files.",
         }
-      or message_lines(messages[index], index, #messages)
+      or message_lines(messages[index], index, #messages, marks_api.labels_at(index, messages))
     vim.bo[buf].modifiable = true
     vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
     vim.bo[buf].modifiable = false
@@ -297,6 +305,7 @@ local function open_window()
     end
   end
 
+  -- Step forward/backward by `delta` (`p`/`[`, `n`/`]`); does not change `prev_index` for `''`.
   local function move(delta)
     local next_index = math.max(1, math.min(math.max(1, #messages), index + delta))
     if next_index == index then
@@ -319,6 +328,41 @@ local function open_window()
     render()
   end
 
+  -- Switch the modal to message `target` and remember the previous index for `''`.
+  local function go_to_message(target)
+    if target == index then
+      return
+    end
+    prev_index = index
+    index = target
+    render(true)
+  end
+
+  -- `m{a-z}`: set or clear a mark on the currently displayed message.
+  local function set_mark()
+    local is_streaming = state.answering and index == #messages
+    if marks_api.toggle_mark(index, messages, is_streaming) then
+      render()
+    end
+  end
+
+  -- `'{a-z}` / `''`: prompt for a mark key and jump to that message (or back to `prev_index`).
+  local function jump_to_mark()
+    local target = marks_api.resolve_jump(prev_index, messages)
+    if target then
+      go_to_message(target)
+    end
+  end
+
+  -- `M`: open a picker listing all marked messages and jump to the chosen one.
+  local function open_marks_picker()
+    marks_api.show_picker(messages, function(target)
+      if vim.api.nvim_buf_is_valid(buf) then
+        go_to_message(target)
+      end
+    end)
+  end
+
   local function map_move(lhs, delta, desc)
     vim.keymap.set("n", lhs, function()
       move(delta)
@@ -329,6 +373,10 @@ local function open_window()
   map_move("[", -1, "Faltoo previous message")
   map_move("n", 1, "Faltoo next message")
   map_move("]", 1, "Faltoo next message")
+  vim.keymap.set("n", "m", set_mark, { buffer = buf, silent = true, nowait = true, desc = "Faltoo mark message" })
+  vim.keymap.set("n", "'", jump_to_mark, { buffer = buf, silent = true, nowait = true, desc = "Faltoo jump to mark" })
+  vim.keymap.set("n", "`", jump_to_mark, { buffer = buf, silent = true, nowait = true, desc = "Faltoo jump to mark" })
+  vim.keymap.set("n", "M", open_marks_picker, { buffer = buf, silent = true, desc = "Faltoo list marks" })
   vim.keymap.set("n", "r", function()
     -- Normal reply should not reuse old visual selection marks.
     vim.fn.setpos("'<", { 0, 0, 0, 0 })

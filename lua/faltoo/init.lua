@@ -362,6 +362,7 @@ local function reset_session()
     -- bridge_api.run already displayed the bridge error.
     return
   end
+  history_modal.clear_marks()
   history_modal.refresh()
   vim.notify("Started a fresh Faltoo session")
 end

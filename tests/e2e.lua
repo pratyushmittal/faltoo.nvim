@@ -253,6 +253,44 @@ fake_bridge.active_stream.on_event({ is_new = true, classes = "done", text = "As
 fake_bridge.active_stream.on_done(true)
 helpers.contains(helpers.buffer_text(history_buf), "assistant answer")
 
+-- Message marks: m{a-z} marks/toggles, '{a-z} jumps, '' jumps back, M lists marks, and marks persist across reopen.
+local function feed(keys)
+  vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes(keys, true, false, true), "xt", false)
+end
+helpers.press(history_buf, "n", "p") -- move to previous message (3/4)
+feed("ma")
+helpers.contains(helpers.buffer_text(history_buf), "[a]")
+helpers.press(history_buf, "n", "n") -- back to latest message (4/4)
+feed("'a")
+helpers.contains(helpers.buffer_text(history_buf), "(3/4)")
+helpers.contains(helpers.buffer_text(history_buf), "[a]")
+feed("''") -- jump back to latest message
+helpers.contains(helpers.buffer_text(history_buf), "assistant answer")
+-- Reopen history modal and verify mark persists and `M` picker jumps to it.
+helpers.press(history_buf, "n", "q")
+vim.cmd("Faltoo history")
+history_buf = vim.api.nvim_get_current_buf()
+local mark_select = vim.ui.select
+vim.ui.select = function(items, opts, on_choice)
+  if opts.prompt == "Faltoo marks" then
+    helpers.contains(opts.format_item(items[1]), "[a]")
+    on_choice(items[1])
+    return
+  end
+  error("Unexpected picker: " .. tostring(opts.prompt))
+end
+helpers.press(history_buf, "n", "M")
+vim.ui.select = mark_select
+helpers.contains(helpers.buffer_text(history_buf), "(3/4)")
+-- Setting the same mark on the same message toggles it off.
+feed("ma")
+if helpers.buffer_text(history_buf):find("[a]", 1, true) then
+  error("Repeating ma on marked message did not clear mark a")
+end
+-- Set mark `b` before /reset so we can verify /reset clears workspace marks.
+feed("mb")
+helpers.press(history_buf, "n", "n")
+
 -- Opening unstaged files from history should leave the modal window first.
 fake_bridge.unstaged_files = { tmp .. "/sample.txt" }
 helpers.press(history_buf, "n", "R")
@@ -288,6 +326,12 @@ vim.ui.select = original_select
 if #fake_bridge.messages ~= 0 then
   error("Slash /reset did not start a fresh session")
 end
+-- Reset should also clear previously set marks (M must not open a picker).
+vim.ui.select = function(_, opts)
+  error("Expected marks to be cleared on /reset, got picker: " .. tostring(opts and opts.prompt))
+end
+helpers.press(history_buf, "n", "M")
+vim.ui.select = original_select
 
 -- A file picked after `@` should land where `@` was typed, after the space.
 local git = require("faltoo.git")
