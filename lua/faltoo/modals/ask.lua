@@ -26,6 +26,7 @@ function M.open(opts)
     row = math.floor((vim.o.lines - height) / 2),
     col = math.floor((vim.o.columns - width) / 2),
   })
+  utils.enable_wrap(win)
 
   local function force_close()
     utils.leave_insert_mode()

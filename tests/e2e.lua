@@ -441,6 +441,20 @@ if vim.api.nvim_win_get_config(0).relative ~= "" then
   vim.cmd("close")
 end
 
+-- History modal should wrap at word boundaries even if global `wrap` was turned off.
+local orig_global_wrap = vim.go.wrap
+vim.go.wrap = false
+vim.cmd("Faltoo history")
+local wrap_win = vim.api.nvim_get_current_win()
+if not vim.wo[wrap_win].wrap or not vim.wo[wrap_win].linebreak then
+  error("History modal did not enable local wrap + linebreak when global wrap was false")
+end
+if vim.go.wrap ~= false then
+  error("History modal mutated global wrap option")
+end
+vim.cmd("close")
+vim.go.wrap = orig_global_wrap
+
 faltoo.off()
 if vim.fn.maparg("<S-CR>", "n") ~= "" then
   error("Faltoo off did not unmap global <S-CR>")

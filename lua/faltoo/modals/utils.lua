@@ -15,6 +15,14 @@ function M.close_window(win)
   end
 end
 
+-- Enable soft word-wrapping locally on a modal window without mutating global options.
+---@param win integer
+function M.enable_wrap(win)
+  vim.api.nvim_set_option_value("wrap", true, { scope = "local", win = win })
+  vim.api.nvim_set_option_value("linebreak", true, { scope = "local", win = win })
+  vim.api.nvim_set_option_value("breakindent", true, { scope = "local", win = win })
+end
+
 -- Create a markdown scratch buffer that is wiped when its window closes.
 ---@param text? string
 ---@return integer

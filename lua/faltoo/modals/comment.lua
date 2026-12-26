@@ -31,6 +31,7 @@ function M.open(opts)
     row = row,
     col = col,
   })
+  utils.enable_wrap(detail_win)
 
   local buf = utils.scratch_buf(opts.initial_text)
   local win = vim.api.nvim_open_win(buf, true, {
@@ -44,6 +45,7 @@ function M.open(opts)
     row = row + detail_height + 2,
     col = col,
   })
+  utils.enable_wrap(win)
 
   local function force_close()
     utils.leave_insert_mode()
